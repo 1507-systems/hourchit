@@ -18,6 +18,9 @@ header .biz{font-family:var(--mono);font-weight:600;letter-spacing:.02em}
 header nav{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:.25rem .75rem;margin-left:auto}
 header a{color:var(--text-dim);text-decoration:none;font-size:.85rem}
 header a:hover{color:var(--text)}
+header form.signout{display:inline;margin:0}
+header form.signout button{background:none;border:0;padding:0;font:inherit;color:var(--text-dim);font-size:.85rem;cursor:pointer}
+header form.signout button:hover{color:var(--text)}
 /* The palette has no blue, so a bare <a> in body content (there was never a
    rule for one before this pass either) no longer falls back to the
    browser's default link blue, which reads as a stray foreign accent next to
@@ -150,7 +153,7 @@ ${APP_ICON_LINKS}
   <nav><a href="/">Dashboard</a><a href="/clients">Clients</a>
     <a href="/mail">Mail</a>
     <a href="/settings">Settings</a>
-    ${opts.headerAction ? `<a href="${esc(opts.headerAction.href)}">${esc(opts.headerAction.label)}</a>` : ''}<a href="/logout">Sign out</a></nav>
+    ${opts.headerAction ? `<a href="${esc(opts.headerAction.href)}">${esc(opts.headerAction.label)}</a>` : ''}<form method="post" action="/logout" class="signout"><button type="submit">Sign out</button></form></nav>
 </header>
 <main>${opts.body}</main>
 ${brandFooter()}

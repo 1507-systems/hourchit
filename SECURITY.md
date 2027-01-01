@@ -38,6 +38,11 @@ the server. Rotating `ACCESS_TOKEN` ends every break-glass session, but not
 sessions started with an emailed code; to end those, set `revoked_at` on their
 rows in the `sessions` table.
 
+**Sign-out is a POST and every response carries anti-framing headers**
+(`X-Frame-Options: DENY`, `frame-ancestors 'none'`, `nosniff`, a same-origin
+referrer policy). There is no script policy yet because the pages use inline
+scripts; `test/security-headers.test.ts` covers what is set.
+
 **Tenant profiles are configuration, not secrets, but they are personal data.**
 A profile carries a business address, a billing email, and the home address used
 to compute the mileage route. Keep real profiles out of public repositories;

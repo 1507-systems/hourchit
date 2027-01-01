@@ -1,4 +1,5 @@
 import { Hono, type Context } from 'hono';
+import { secureHeaders } from 'hono/secure-headers';
 import { handleEmail } from './email';
 import { handleQueue } from './queue';
 import { mailboxFor } from './domain/inbound';
@@ -116,6 +117,35 @@ type AppContext = Context<AppBindings>;
 
 const app = new Hono<AppBindings>();
 
+// Response headers for every route. The pages carry inline scripts and
+// styles, so this is deliberately not a full script policy; it stops the
+// pages being framed, stops content-type guessing, and keeps the address of
+// a page (which can hold a calendar token) from leaving the site in a Referer.
+app.use(
+  '*',
+  secureHeaders({
+    contentSecurityPolicy: {
+      frameAncestors: ["'none'"],
+      baseUri: ["'self'"],
+      objectSrc: ["'none'"],
+    },
+    xFrameOptions: 'DENY',
+    xContentTypeOptions: 'nosniff',
+    referrerPolicy: 'same-origin',
+    // The library also sets several cross-origin headers by default; the app
+    // needs none of them, and the PDF and calendar routes must stay readable.
+    crossOriginEmbedderPolicy: false,
+    crossOriginOpenerPolicy: false,
+    crossOriginResourcePolicy: false,
+    originAgentCluster: false,
+    strictTransportSecurity: false,
+    xDnsPrefetchControl: false,
+    xDownloadOptions: false,
+    xPermittedCrossDomainPolicies: false,
+    xXssProtection: false,
+  }),
+);
+
 // Health check, unauthenticated, and deliberately so: it is what a deploy
 // pipeline reads back to confirm the deploy actually took effect. A deploy
 // that silently no-ops is otherwise indistinguishable from a successful one.
@@ -180,7 +210,11 @@ app.post('/login/verify', (c) => handleLoginVerify(c));
 app.get('/login/token', (c) => tokenLoginPage(c));
 app.post('/login/token', (c) => handleTokenLogin(c));
 
-app.get('/logout', (c) => handleLogout(c));
+// Sign-out changes state, so it is a POST: a link or image on another page
+// cannot end the session. A GET (an old bookmark or cached page) does nothing
+// and returns to the dashboard.
+app.post('/logout', (c) => handleLogout(c));
+app.get('/logout', (c) => c.redirect('/'));
 
 // Everything below requires the shared-secret cookie.
 app.use('*', requireAuth);
