@@ -506,7 +506,11 @@ describe('break-glass token', () => {
       app.request('/settings', { headers: { cookie: `hourchit_session=${cookie}` } }, env);
     expect((await open()).status).toBe(200);
     expect((await open({ ...s.env, ACCESS_TOKEN: 'rotated' } as any)).status).toBe(302);
-    await app.request('/logout', { headers: { cookie: `hourchit_session=${cookie}` } }, s.env);
+    await app.request(
+      '/logout',
+      { method: 'POST', headers: { cookie: `hourchit_session=${cookie}` } },
+      s.env,
+    );
     expect((await open()).status).toBe(302);
   });
 });
