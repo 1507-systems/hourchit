@@ -102,8 +102,9 @@ export function parseSubmittedCode(raw: string): { kind: CodeKind; code: string 
 /**
  * The network a request came from, as far as limits are concerned.
  *
- * An IPv6 customer is normally handed a /64, so counting single IPv6 addresses
- * would count nothing: one machine has 2^64 of them to hop between.
+ * IPv6 is counted by /48, the most one customer is normally handed. Counting by
+ * /64 would give the holder of a single /48 65,536 sources: enough to use up
+ * every shared group below and block the break-glass form for everybody.
  */
 export function sourceNetwork(ip: string): string {
   if (!ip.includes(':')) return ip;
@@ -113,7 +114,7 @@ export function sourceNetwork(ip: string): string {
   const gap = tail === undefined ? 0 : Math.max(0, 8 - left.length - right.length);
   const groups = [...left, ...Array<string>(gap).fill('0'), ...right];
   return groups
-    .slice(0, 4)
+    .slice(0, 3)
     .map((g) => g.replace(/^0+(?=.)/, ''))
     .join(':');
 }

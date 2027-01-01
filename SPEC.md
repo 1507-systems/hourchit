@@ -46,7 +46,7 @@ code that works.
 Every failed code gets the same answer, and asking for a code gets the same page
 at the same speed whether or not the address can sign in.
 
-A source is an IPv4 address or an IPv6 /64, folded with a keyed hash into one of
+A source is an IPv4 address or an IPv6 /48, folded with a keyed hash into one of
 4096 shared groups. Only the group number and an hourly count are stored, never
 an address or a hash of one, and counts from earlier hours are deleted.
 

@@ -188,12 +188,12 @@ describe('guess limit per source', () => {
     expect(signedIn(await s.verify(ip(1), codes[0].challenge, codes[0].short!))).toBe(true);
   });
 
-  it('treats one IPv6 /64 as one source', async () => {
+  it('treats one IPv6 /48 as one source', async () => {
     const s = setup();
     const a = await s.ask(ip(1));
-    for (let i = 1; i <= 10; i++) await s.verify(`2001:db8:1:2::${i}`, 'f'.repeat(64), '000000');
-    expect(signedIn(await s.verify('2001:db8:1:2:ffff::1', a.challenge, a.short!))).toBe(false);
-    expect(signedIn(await s.verify('2001:db8:1:3::1', a.challenge, a.short!))).toBe(true);
+    for (let i = 1; i <= 10; i++) await s.verify(`2001:db8:1:${i}::1`, 'f'.repeat(64), '000000');
+    expect(signedIn(await s.verify('2001:db8:1:ffff::1', a.challenge, a.short!))).toBe(false);
+    expect(signedIn(await s.verify('2001:db8:2::1', a.challenge, a.short!))).toBe(true);
   });
 
   it('never writes an address, or a hash of one, to the database', async () => {
