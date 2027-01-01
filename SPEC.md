@@ -12,10 +12,43 @@ client-side application framework.
 
 Production access requires a one-time email code for an address in the tenant's
 configured allowlist. `ACCESS_TOKEN` is the local-development and break-glass
-path. The application fails closed when no authentication method is configured.
+path: entered at `/login/token`, it starts an ordinary session, and it is not
+accepted as a cookie. The application fails closed when no authentication method
+is configured.
 All non-authentication application routes pass through the shared authentication
 middleware. Tenant data separation is provided by separate deployments and D1
 databases rather than row-level tenant identifiers.
+
+### Sign-in limits
+
+Every limit is checked and spent in one SQL statement, so simultaneous requests
+cannot outrun it, and no limit is reset by asking for a new code.
+
+| Limit | Value | When reached |
+|---|---|---|
+| Life of a code | 10 minutes, one use | Refused. A sign-in also cancels every other live code for the address |
+| Guesses per six digit code | 5 | That code is dead |
+| Wrong guesses per address | 20 in any 7 days, across all codes | Six digit codes stop; longer codes are sent instead |
+| Guesses per source | 10 an hour, counted separately for codes and the access token | That source's guesses are not looked at |
+| Codes per address | 3 in 15 minutes; after 10 unused in a day, 1 in 15 minutes | No mail is sent |
+
+A six digit code works only on the page that asked for it, so a stranger who
+knows an operator's address can neither guess at, use up, nor cancel the code the
+operator is waiting for.
+
+No limit refuses the real user outright, because anyone could reach it on
+purpose. Under pressure the emailed code becomes a **longer code** (16 letters
+and digits, 80 random bits): it cannot be guessed, needs no limit, and works from
+any sign-in page. The last code an address may be sent in a 15 minute window is
+always a long one, so using up the requests still leaves the operator holding a
+code that works.
+
+Every failed code gets the same answer, and asking for a code gets the same page
+at the same speed whether or not the address can sign in.
+
+A source is an IPv4 address or an IPv6 /64, folded with a keyed hash into one of
+4096 shared groups. Only the group number and an hourly count are stored, never
+an address or a hash of one, and counts from earlier hours are deleted.
 
 ## Customers, services, and commercial terms
 

@@ -30,12 +30,13 @@ describe('requireAuth', () => {
     expect(await res.text()).not.toContain('BILLING DATA');
   });
 
-  it('serves the request when the cookie matches the token', async () => {
+  // Every route would otherwise be a place to guess the token, uncounted.
+  it('does not accept the break-glass token itself as a cookie', async () => {
     const res = await gatedApp({ ACCESS_TOKEN: 's3cret' })({
       Cookie: 'hourchit_session=s3cret',
     });
-    expect(res.status).toBe(200);
-    expect(await res.text()).toBe('BILLING DATA');
+    expect(res.status).toBe(302);
+    expect(res.headers.get('location')).toBe('/login');
   });
 
   it('redirects to /login when the cookie is wrong', async () => {
@@ -50,15 +51,6 @@ describe('requireAuth', () => {
     const res = await gatedApp({ ACCESS_TOKEN: 's3cret' })();
     expect(res.status).toBe(302);
     expect(res.headers.get('location')).toBe('/login');
-  });
-
-  // A prefix of the real token must not be accepted, which a naive
-  // length-tolerant comparison could allow.
-  it('rejects a cookie that is a prefix of the token', async () => {
-    const res = await gatedApp({ ACCESS_TOKEN: 's3cret' })({
-      Cookie: 'hourchit_session=s3c',
-    });
-    expect(res.status).toBe(302);
   });
 });
 

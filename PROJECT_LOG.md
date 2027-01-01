@@ -354,3 +354,24 @@ Bounded audit: documentation updated; 443 tests and both type checks pass; Worke
 Bryce confirms browser formatted paste produces the intended email and first-tap native composition works on his installed shell. Separate shell identity from composer capability so the web-only reminder stays hidden even during manual shell fallback; initial hidden markup prevents a visible flash. Replace abbreviated fallback copy with explicit download/retry/clipboard/addressed-email/paste/attach/send steps. Remove redundant rich-copy success instructions after launch. Collapse individual recipient/subject/body controls in native details/summary labeled Still didn’t work? Click here, with full manual drafting instructions and Copy body without launching mail. Denied clipboard opens recovery before selecting text.
 
 Bounded functionality/security audit and independent review: no outstanding blocker. New copy callback generation guard prevents old completion unlocking a restored page; regression test covers it.447 full tests passed before final two regressions, then45 focused tests and typechecks passed; npm audit0 and Worker dry build passed. Existing native payload/auth/PDF limits and explicit sent confirmation preserved; no dependency/secrets changes. Broader device matrix remains pending despite user's successful browser/shell evidence. Tarnsby-only rollout.
+
+## 2027-01-01 — Sign-in guess limits
+
+A review found that the limit on guessing a sign-in code could be outrun. The
+code row was read, compared, and only then counted, so a burst of simultaneous
+guesses all passed the check, and asking for a new code started a fresh count.
+New route-level tests reproduced both on the old code: 20 of 20 simultaneous
+guesses were compared against a limit of 5, and two simulated days allowed 1,620
+guesses. The break-glass token had no limit at all, on its form or as a cookie.
+
+Limits now live in the SQL statements that spend them. See "Sign-in limits" in
+SPEC.md for the values and for why reaching one means a longer code rather than
+a refusal. Migration 0016 is additive, so the previous release runs on it.
+
+Behaviour changes: a six digit code works only on the page that asked for it; a
+browser holding the raw access token as its cookie has to sign in again; every
+failed code gets one message.
+
+Also checked on local workerd and D1, not only the test adapter: 60 simultaneous
+wrong guesses recorded 5 attempts, and 3 simultaneous uses of one right code
+signed in once.

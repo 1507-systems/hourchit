@@ -10,12 +10,33 @@
 /** How long a freshly issued code stays redeemable. */
 export const CODE_TTL_MINUTES = 10;
 
-/** Wrong guesses allowed against a single code before it is dead. */
+/** Guesses allowed against a single short code before it is dead. */
 export const MAX_ATTEMPTS = 5;
 
 /** Codes a single address may request inside RATE_WINDOW_MINUTES. */
 export const MAX_CODES_PER_WINDOW = 3;
 export const RATE_WINDOW_MINUTES = 15;
+
+/**
+ * Unused codes an address may be sent in a day at that rate. Past this, mail
+ * slows to one (long) code per window instead of stopping, because stopping
+ * would let a stranger keep the real user out by asking on their behalf.
+ */
+export const MAX_UNUSED_CODES_PER_DAY = 10;
+
+/**
+ * Wrong guesses allowed per address, across every code, in MISS_WINDOW_DAYS.
+ * At 20 a week against a million codes, a year of trying has about a 0.1%
+ * chance. Nothing an attacker does resets it: not a new code, not a sign-in.
+ */
+export const MAX_MISSES_PER_ADDRESS = 20;
+export const MISS_WINDOW_DAYS = 7;
+
+/** Guesses one source may make per hour, counted separately for each form. */
+export const MAX_GUESSES_PER_SOURCE_HOUR = 10;
+
+/** Sources are counted in this many shared groups. See sourceBucket(). */
+export const SOURCE_BUCKETS = 4096;
 
 /** How long a session lasts once a code has been redeemed. */
 export const SESSION_TTL_DAYS = 30;
@@ -43,6 +64,74 @@ function cryptoUint32(): number {
   const buf = new Uint32Array(1);
   crypto.getRandomValues(buf);
   return buf[0];
+}
+
+/** 32 symbols, without the I/1 and O/0 pairs people misread. */
+const LONG_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const LONG_LENGTH = 16;
+
+/**
+ * A code too long to guess: 16 symbols of 5 bits each, 80 bits.
+ *
+ * 32 divides 256, so masking a random byte is already uniform.
+ */
+export function generateLongCode(): string {
+  const buf = new Uint8Array(LONG_LENGTH);
+  crypto.getRandomValues(buf);
+  return [...buf].map((b) => LONG_ALPHABET[b & 31]).join('');
+}
+
+/** ABCDEFGHJKLMNPQR -> ABCD-EFGH-JKLM-NPQR, for reading and typing. */
+export function formatLongCode(code: string): string {
+  return (code.match(/.{4}/g) ?? []).join('-');
+}
+
+export type CodeKind = 'short' | 'long';
+
+/**
+ * What the visitor typed, in the form it is hashed in, or null when it cannot
+ * be a code at all. Spaces, hyphens and case are not worth failing anyone over.
+ */
+export function parseSubmittedCode(raw: string): { kind: CodeKind; code: string } | null {
+  const code = raw.replace(/[\s-]/g, '').toUpperCase();
+  if (/^[0-9]{6}$/.test(code)) return { kind: 'short', code };
+  if (/^[A-HJ-NP-Z2-9]{16}$/.test(code)) return { kind: 'long', code };
+  return null;
+}
+
+/**
+ * The network a request came from, as far as limits are concerned.
+ *
+ * An IPv6 customer is normally handed a /64, so counting single IPv6 addresses
+ * would count nothing: one machine has 2^64 of them to hop between.
+ */
+export function sourceNetwork(ip: string): string {
+  if (!ip.includes(':')) return ip;
+  const [head, tail] = ip.toLowerCase().split('::');
+  const left = head ? head.split(':') : [];
+  const right = tail ? tail.split(':') : [];
+  const gap = tail === undefined ? 0 : Math.max(0, 8 - left.length - right.length);
+  const groups = [...left, ...Array<string>(gap).fill('0'), ...right];
+  return groups
+    .slice(0, 4)
+    .map((g) => g.replace(/^0+(?=.)/, ''))
+    .join(':');
+}
+
+/**
+ * The shared group a source is counted in.
+ *
+ * The privacy policy promises that no visitor's address is stored, so none is,
+ * and neither is a hash of one (the IPv4 space is small enough to reverse a
+ * hash by trying every address). Only a 12 bit group number reaches the
+ * database: about a million IPv4 addresses share each one. Sharing a group with
+ * a stranger costs a real user nothing worse than a longer code.
+ *
+ * Keyed, so an attacker cannot work out which addresses share a victim's group.
+ */
+export async function sourceBucket(ip: string, key: string): Promise<number> {
+  const digest = await hashSecret(`source-bucket:${key}:${sourceNetwork(ip)}`);
+  return parseInt(digest.slice(0, 8), 16) % SOURCE_BUCKETS;
 }
 
 /**
@@ -87,34 +176,6 @@ export function isAllowedLogin(candidate: string, allowed: string[]): boolean {
   return allowed.some((a) => normalizeEmail(a) === c);
 }
 
-export interface CodeRow {
-  code_hash: string;
-  expires_at: string;
-  consumed_at: string | null;
-  attempts: number;
-}
-
-export type CodeRejection = 'expired' | 'consumed' | 'too-many-attempts' | 'mismatch';
-
-/**
- * Decide whether a submitted code redeems a stored one.
- *
- * Order matters. Expiry, consumption and the attempt cap are all checked BEFORE
- * the hash comparison, so a dead code costs an attacker nothing to distinguish
- * from a live one by timing, and so a burned code cannot be ground against.
- */
-export function checkCode(
-  row: CodeRow,
-  submittedHash: string,
-  nowIso: string,
-): { ok: true } | { ok: false; reason: CodeRejection } {
-  if (row.consumed_at !== null) return { ok: false, reason: 'consumed' };
-  if (row.attempts >= MAX_ATTEMPTS) return { ok: false, reason: 'too-many-attempts' };
-  if (nowIso >= row.expires_at) return { ok: false, reason: 'expired' };
-  if (!timingSafeEqualHex(row.code_hash, submittedHash)) return { ok: false, reason: 'mismatch' };
-  return { ok: true };
-}
-
 /**
  * Compare two hex digests without leaking where they diverge.
  *
@@ -146,4 +207,8 @@ export function sessionExpiryFrom(now: Date, days = SESSION_TTL_DAYS): string {
 
 export function rateWindowStart(now: Date, minutes = RATE_WINDOW_MINUTES): string {
   return isoUtc(new Date(now.getTime() - minutes * 60_000));
+}
+
+export function daysBefore(now: Date, days: number): string {
+  return rateWindowStart(now, days * 24 * 60);
 }

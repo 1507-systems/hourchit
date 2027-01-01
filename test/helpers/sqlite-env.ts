@@ -1,6 +1,8 @@
 import { DatabaseSync } from 'node:sqlite';
 import { readdirSync, readFileSync } from 'node:fs';
 import type { Env } from '../../src/env';
+import { createHash } from 'node:crypto';
+import { TEST_SESSION, TEST_USER } from './session';
 
 /** Executes production SQL against the real schema; batch matches D1 rollback semantics. */
 export function sqliteEnv() {
@@ -11,6 +13,10 @@ export function sqliteEnv() {
     .sort()) {
     sql.exec(readFileSync(`migrations/${name}`, 'utf8'));
   }
+  // One signed-in browser, for the route tests: cookie hourchit_session=test-token.
+  sql
+    .prepare("INSERT INTO sessions (token_hash, email, expires_at) VALUES (?, ?, '9999-12-31 00:00:00')")
+    .run(createHash('sha256').update(TEST_SESSION).digest('hex'), TEST_USER);
   let beforeBatch: (() => void) | undefined;
   const db = {
     prepare(query: string) {
@@ -58,7 +64,7 @@ export function sqliteEnv() {
     sql,
     env: {
       DB: db,
-      ACCESS_TOKEN: 'test-token',
+      ACCESS_TOKEN: 'test-access-token',
       TENANT_PROFILE: 'core',
     } as unknown as Env,
     beforeBatch(fn: () => void) {

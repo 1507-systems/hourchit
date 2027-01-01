@@ -13,11 +13,17 @@ part-time; there is no bounty program.
 
 Be realistic about the threat model before deploying it.
 
-**Authentication is a single shared token.** One secret gates the whole
-application; there are no user accounts, no roles, and no audit trail of who did
-what. It is designed for a business of one. If two people need separate logins,
-or if you need to know which of them edited an invoice, this is the wrong tool
-until that changes.
+**Authentication is an emailed one-time code.** Only addresses in the tenant's
+profile can be sent one. There are no roles and no audit trail of who did what;
+it is designed for a business of one. A static `ACCESS_TOKEN` remains as the
+break-glass way in for when mail is down, entered at `/login/token`.
+
+**Guessing is limited** per code, per address and per source, in ways that hold
+against simultaneous requests and are not reset by asking for another code. The
+limits, and how they avoid letting a stranger lock the operator out, are in
+[`SPEC.md`](SPEC.md#sign-in-limits) and covered by `test/login-limits.test.ts`.
+`ACCESS_TOKEN` guesses are limited per source only, so its strength still has to
+come from being long and random.
 
 **The gate fails closed.** If `ACCESS_TOKEN` is unset, every gated route returns
 503 rather than serving data. There is no "open" mode, in production or locally;
@@ -26,10 +32,11 @@ did fail open, which meant a deploy that skipped `wrangler secret put` would
 serve billing data to anyone with the URL. That is fixed and covered by tests in
 `test/auth.test.ts`.
 
-**The session cookie holds the token itself**: `HttpOnly`, `Secure`,
-`SameSite=Lax`, 30-day expiry. There is no server-side session store and no
-revocation short of rotating `ACCESS_TOKEN`, which logs out every device. Rotate
-it if a device is lost.
+**The session cookie holds a random token**, and only its hash is stored:
+`HttpOnly`, `Secure`, `SameSite=Lax`, 30-day expiry. Signing out revokes it on
+the server. Rotating `ACCESS_TOKEN` ends every break-glass session, but not
+sessions started with an emailed code; to end those, set `revoked_at` on their
+rows in the `sessions` table.
 
 **Tenant profiles are configuration, not secrets, but they are personal data.**
 A profile carries a business address, a billing email, and the home address used

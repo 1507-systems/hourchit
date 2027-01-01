@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { app } from '../src/index';
 import type { Env } from '../src/env';
+import { withTestSession } from './helpers/session';
 import type { InvoiceDeliveryMode } from '../src/domain/invoice-delivery';
 
 /**
@@ -92,7 +93,7 @@ function env(over: Partial<Env> = {}, dbOver = {}) {
     e: {
       TENANT_PROFILE: 'core',
       ACCESS_TOKEN: 'test-token',
-      DB: db,
+      DB: withTestSession(db),
       ...over,
     } as unknown as Env,
     writes,

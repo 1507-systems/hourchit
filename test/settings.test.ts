@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { app } from '../src/index';
 import type { Env } from '../src/env';
+import { withTestSession } from './helpers/session';
 
 /**
  * POST /settings/invoice-delivery, exercised against a fake D1.
@@ -47,7 +48,7 @@ function fakeDb() {
 function env() {
   const { db, settings } = fakeDb();
   return {
-    e: { TENANT_PROFILE: 'core', ACCESS_TOKEN: 'test-token', DB: db } as unknown as Env,
+    e: { TENANT_PROFILE: 'core', ACCESS_TOKEN: 'test-token', DB: withTestSession(db) } as unknown as Env,
     settings,
   };
 }

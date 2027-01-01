@@ -22,6 +22,8 @@
  * the Email Sending metrics instead, or the absence of a thrown error here.
  */
 
+import { type CodeKind, formatLongCode } from '../domain/otp';
+
 /**
  * Structural type for the binding rather than an import.
  *
@@ -143,7 +145,12 @@ export function threadingHeaders(msg: OutboundMessage): Record<string, string> {
  * phished into a forwarded email, and the operator logs in from a phone where
  * typing six digits is easier than trusting a link anyway.
  */
-export function loginCodeMessage(to: string, code: string, businessName: string): OutboundMessage {
+export function loginCodeMessage(
+  to: string,
+  issued: { kind: CodeKind; code: string },
+  businessName: string,
+): OutboundMessage {
+  const code = issued.kind === 'long' ? formatLongCode(issued.code) : issued.code;
   return {
     to,
     subject: `${code} is your ${businessName} sign-in code`,
@@ -154,8 +161,22 @@ export function loginCodeMessage(to: string, code: string, businessName: string)
       ``,
       `It expires in 10 minutes and can only be used once.`,
       ``,
-      `If you did not try to sign in, you can ignore this email. Nobody can`,
-      `get in with this code alone, and it will expire on its own.`,
+      ...(issued.kind === 'long'
+        ? [
+            `This code is longer than usual because there have been a lot of code`,
+            `requests or wrong codes for your address. To use it, open your sign-in`,
+            `page, enter your email address, and choose "Have a longer code?". It`,
+            `works even if you did not ask for this email yourself.`,
+            ``,
+            `Do not share this code. Anyone who has it can sign in as you.`,
+          ]
+        : [
+            `Enter it on the page where you asked for it. It does not work anywhere`,
+            `else.`,
+            ``,
+            `If you did not try to sign in, you can ignore this email. Nobody can`,
+            `get in with this code alone, and it will expire on its own.`,
+          ]),
     ].join('\n'),
   };
 }

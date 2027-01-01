@@ -11,8 +11,15 @@ import {
   wordmark,
 } from './ui/theme';
 import { loadProfile } from './config/profiles';
-import { generateCode, isAllowedLogin, normalizeEmail } from './domain/otp';
-import { isRateLimited, redeemCode, revokeSession, sessionEmail, storeCode } from './sessions';
+import { generateSessionToken, isAllowedLogin, normalizeEmail, sourceBucket } from './domain/otp';
+import {
+  claimSourceGuess,
+  createBreakGlassSession,
+  issueCode,
+  redeemCode,
+  revokeSession,
+  sessionEmail,
+} from './sessions';
 import { loginCodeMessage, sendMail } from './mail/send';
 
 const COOKIE = 'hourchit_session';
@@ -60,13 +67,15 @@ export function allowedLoginEmails(env: Env): string[] {
 /**
  * Gate every real route.
  *
- * TWO ways in, in priority order:
- *   1. A session cookie minted by redeeming an emailed code. This is the normal
- *      path and the one the operator uses.
- *   2. The static ACCESS_TOKEN, presented as the cookie value. BREAK-GLASS.
- *      It stays because an auth system whose only path runs through a third
- *      party's mail is one that locks you out of your own invoices the morning
- *      that mail breaks -- which is also the morning you need to send one.
+ * ONE way in: a session cookie. A session is minted by redeeming an emailed
+ * code, which is the normal path, or by presenting the static ACCESS_TOKEN at
+ * /login/token. That second path is BREAK-GLASS. It stays because an auth system
+ * whose only path runs through a third party's mail is one that locks you out of
+ * your own invoices the morning that mail breaks -- which is also the morning
+ * you need to send one.
+ *
+ * The token itself is NOT accepted as a cookie. It used to be, which made every
+ * route in the app a place to guess it with nothing counting the guesses.
  *
  * FAILS CLOSED. With no ACCESS_TOKEN configured the app 503s rather than
  * opening: an earlier revision called next() in that case, which meant a deploy
@@ -74,8 +83,7 @@ export function allowedLoginEmails(env: Env): string[] {
  * found the workers.dev URL.
  */
 export async function requireAuth(c: Ctx, next: Next): Promise<Response | void> {
-  const token = c.env.ACCESS_TOKEN;
-  if (!token) {
+  if (!c.env.ACCESS_TOKEN) {
     return c.text(
       'HourChit is not configured: ACCESS_TOKEN is unset. Set it as a Worker ' +
         'secret (production) or in .dev.vars (local) before using this app.',
@@ -84,13 +92,6 @@ export async function requireAuth(c: Ctx, next: Next): Promise<Response | void> 
   }
   const cookie = getCookie(c, COOKIE);
   if (!cookie) return c.redirect('/login');
-
-  // Break-glass first: a constant-time string compare with no database round
-  // trip, so it cannot be told apart from a session miss by timing.
-  if (timingSafeEqual(cookie, token)) {
-    c.set('userKey', '__break_glass__');
-    return next();
-  }
 
   // A session lookup that throws (no DB binding, D1 unavailable) must deny
   // rather than 500. An auth check is the one place where an unexpected error
@@ -136,7 +137,7 @@ input:focus-visible,button:focus-visible{outline:2px solid var(--ink-2);outline-
 .err{color:var(--text);font-weight:600}
 .err::before{content:"\\26A0  "}
 .note{color:var(--text-dim);font-size:.9rem}
-input[name=code]{font-size:1.6rem;letter-spacing:.4em;text-align:center;font-family:var(--mono)}
+input[autocomplete=one-time-code]{font-size:1.6rem;letter-spacing:.4em;text-align:center;font-family:var(--mono)}
 </style>
 </head><body><h1>${wordmark()}</h1>
 ${body}
@@ -158,21 +159,45 @@ export function loginPage(c: Ctx, error = '', prefill = ''): Response {
   );
 }
 
-/** Step two: enter the six digits. */
-export function codePage(c: Ctx, email: string, error = ''): Response {
+/**
+ * Step two: enter the code.
+ *
+ * `challenge` ties a six digit code to this page: only the page that asked can
+ * guess at it. It rides in the form rather than a cookie because the privacy
+ * policy promises one cookie, and because two open tabs then just work.
+ *
+ * The longer-code form is ALWAYS there. Showing it only when a long code was
+ * sent would tell a stranger that the address is real and under pressure. The
+ * six digit input stays exactly as it is: iOS offers the code from the email
+ * above the keyboard only for that combination of attributes.
+ */
+export function codePage(c: Ctx, email: string, challenge: string, error = ''): Response {
+  const hidden = `<input type="hidden" name="email" value="${esc(email)}">
+<input type="hidden" name="challenge" value="${esc(challenge)}">`;
   return c.html(
     page(
       'Enter your code',
       `${error ? `<p class="err">${esc(error)}</p>` : ''}
-<p class="note">If <strong>${esc(email)}</strong> can sign in, a six digit code is on its way.
-It expires in 10 minutes.</p>
+<p class="note">If <strong>${esc(email)}</strong> can sign in, a code is on its way.
+It expires in 10 minutes. Enter it on this page.</p>
 <form method="post" action="/login/verify">
-<input type="hidden" name="email" value="${esc(email)}">
+${hidden}
 <label>Code<input name="code" inputmode="numeric" autocomplete="one-time-code"
  pattern="[0-9]{6}" maxlength="6" autofocus required></label>
 <button type="submit">Sign in</button>
 </form>
-<p class="note"><a href="/login">Use a different address</a></p>`,
+<details class="note"><summary>Have a longer code?</summary>
+<p>We sometimes email a longer code made of letters and numbers. Any one from the last
+10 minutes works here, even if you did not ask for it.</p>
+<form method="post" action="/login/verify">
+${hidden}
+<label>Longer code<input type="text" name="code" autocomplete="off" autocapitalize="characters"
+ spellcheck="false" maxlength="40" required></label>
+<button type="submit">Sign in with longer code</button>
+</form>
+</details>
+<p class="note">No email after a few minutes? Wait 15 minutes, then
+<a href="/login">ask again or use a different address</a>.</p>`,
     ),
   );
 }
@@ -193,49 +218,84 @@ export async function handleLoginRequest(c: Ctx): Promise<Response> {
   const email = normalizeEmail(raw);
   if (!email.includes('@')) return loginPage(c, 'Enter an email address.', raw);
 
-  const now = new Date();
-  if (isAllowedLogin(email, allowedLoginEmails(c.env)) && !(await isRateLimited(c.env, email, now))) {
-    const code = generateCode();
-    await storeCode(c.env, email, code, now);
-    const profile = loadProfile(c.env.TENANT_PROFILE);
-    try {
-      await sendMail(
-        c.env.EMAIL,
-        c.env.LOGIN_MAIL_FROM,
-        loginCodeMessage(email, code, profile.business.name),
-      );
-    } catch (e) {
-      // The code is already stored, so failing loudly here would be worse than
-      // useless: it would tell an anonymous visitor that this address is real.
-      // Log it and show the same screen. The operator sees no code arrive and
-      // can fall back to the break-glass token.
-      console.error('login code send failed:', (e as Error).message);
-    }
+  const challenge = generateSessionToken();
+  if (isAllowedLogin(email, allowedLoginEmails(c.env))) {
+    const bucket = await requestBucket(c);
+    await finishAfterResponse(
+      c,
+      sendCode(c.env, { email, challenge, bucket }).catch((e) =>
+        // Failing loudly would tell an anonymous visitor that this address is
+        // real. Log it and show the same screen. The operator sees no code
+        // arrive and can fall back to the break-glass token.
+        console.error('login code not sent:', (e as Error).message),
+      ),
+    );
   }
 
-  return codePage(c, email);
+  return codePage(c, email, challenge);
 }
 
-/** Redeem a code and start a session. */
+async function sendCode(
+  env: Env,
+  request: { email: string; challenge: string; bucket: number },
+): Promise<void> {
+  const issued = await issueCode(env, request, new Date());
+  if (!issued) return;
+  const business = loadProfile(env.TENANT_PROFILE).business.name;
+  await sendMail(env.EMAIL, env.LOGIN_MAIL_FROM, loginCodeMessage(request.email, issued, business));
+}
+
+/**
+ * Let work finish after the page has been sent.
+ *
+ * Storing and mailing a code takes long enough to measure, so waiting for it
+ * would answer the question the page is careful not to: whether this address
+ * can sign in.
+ */
+async function finishAfterResponse(c: Ctx, work: Promise<void>): Promise<void> {
+  let ctx: Ctx['executionCtx'];
+  try {
+    ctx = c.executionCtx;
+  } catch {
+    // Hono throws when there is no execution context, which is only in tests.
+    return work;
+  }
+  ctx.waitUntil(work);
+}
+
+/** The shared group this request's source is counted in. Never an address. */
+function requestBucket(c: Ctx): Promise<number> {
+  // Set by Cloudflare itself, which overwrites anything the client sent.
+  const ip = c.req.header('cf-connecting-ip') ?? 'unknown';
+  return sourceBucket(ip, c.env.ACCESS_TOKEN ?? '');
+}
+
+/**
+ * Redeem a code and start a session.
+ *
+ * ONE message for every failure. Separate ones ("expired", "too many attempts",
+ * "already used") told a stranger whether the address was real and how their
+ * guessing was going.
+ */
 export async function handleLoginVerify(c: Ctx): Promise<Response> {
   const body = await c.req.parseBody();
   const email = normalizeEmail(String(body.email ?? ''));
-  const submitted = String(body.code ?? '');
-  const result = await redeemCode(c.env, email, submitted, new Date());
-
-  if (!result.ok) {
-    const message =
-      result.reason === 'too-many-attempts'
-        ? 'Too many incorrect attempts. Request a new code.'
-        : result.reason === 'expired'
-          ? 'That code has expired. Request a new one.'
-          : result.reason === 'consumed' || result.reason === 'no-code'
-            ? 'That code has already been used. Request a new one.'
-            : 'Incorrect code.';
-    return codePage(c, email, message);
+  const challenge = String(body.challenge ?? '');
+  const sessionToken = await redeemCode(
+    c.env,
+    { email, challenge, submitted: String(body.code ?? ''), bucket: await requestBucket(c) },
+    new Date(),
+  );
+  if (!sessionToken) {
+    return codePage(
+      c,
+      email,
+      challenge,
+      'That code did not work. Check it, or ask for a new one.',
+    );
   }
 
-  setSessionCookie(c, result.sessionToken);
+  setSessionCookie(c, sessionToken);
   return c.redirect('/');
 }
 
@@ -263,11 +323,17 @@ export function tokenLoginPage(c: Ctx, error = ''): Response {
 export async function handleTokenLogin(c: Ctx): Promise<Response> {
   const body = await c.req.parseBody();
   const token = String(body.token ?? '');
-  if (c.env.ACCESS_TOKEN && timingSafeEqual(token, c.env.ACCESS_TOKEN)) {
-    setSessionCookie(c, token);
+  const now = new Date();
+  // Counted before comparing, and answered the same either way, so a source
+  // that has run out cannot tell that its guesses stopped being looked at.
+  // Limited per source ONLY: a limit shared by everyone would let a stranger
+  // switch off the way in that exists for when everything else is broken.
+  const mayGuess = await claimSourceGuess(c.env, 'token', await requestBucket(c), now);
+  if (mayGuess && c.env.ACCESS_TOKEN && timingSafeEqual(token, c.env.ACCESS_TOKEN)) {
+    setSessionCookie(c, await createBreakGlassSession(c.env, now));
     return c.redirect('/');
   }
-  return tokenLoginPage(c, 'Incorrect token.');
+  return tokenLoginPage(c, 'That token did not work.');
 }
 
 export async function handleLogout(c: Ctx): Promise<Response> {
