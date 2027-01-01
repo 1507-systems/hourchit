@@ -49,17 +49,17 @@ function request(body: string, db: unknown, token = 'test-token') {
 
 describe('dashboard preference route', () => {
   it('persists an allowlisted change for the signed-in identity', async () => {
-    const state = preferenceDb();
+    const state = preferenceDb({ hash: await hashSecret('test-token'), email: 'op@example.org' });
     const response = await request('moduleId=manual-hours&action=move-up', state.db);
     expect(response.status).toBe(302);
     expect(response.headers.get('location')).toBe('/?customize=1');
     expect(state.writes).toHaveLength(1);
-    expect(state.writes[0][0]).toBe('__break_glass__');
+    expect(state.writes[0][0]).toBe('op@example.org');
     expect(JSON.parse(String(state.writes[0][1])).slice(0, 2)).toEqual(['manual-hours', 'timer']);
   });
 
   it('rejects unknown actions without writing', async () => {
-    const state = preferenceDb();
+    const state = preferenceDb({ hash: await hashSecret('test-token'), email: 'op@example.org' });
     const response = await request('moduleId=mail&action=delete', state.db);
     expect(response.status).toBe(302);
     expect(response.headers.get('location')).toContain('Unknown%20dashboard%20action');

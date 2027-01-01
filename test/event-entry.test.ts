@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { app } from '../src/index';
 import type { Env } from '../src/env';
+import { withTestSession } from './helpers/session';
 import { renderDashboard, type DashboardData } from '../src/ui/dashboard';
 
 function recordingDb() {
@@ -30,7 +31,7 @@ function recordingDb() {
 }
 
 function env(db: unknown): Env {
-  return { TENANT_PROFILE: 'core', ACCESS_TOKEN: 'test-token', DB: db } as Env;
+  return { TENANT_PROFILE: 'core', ACCESS_TOKEN: 'test-token', DB: withTestSession(db as object) } as Env;
 }
 
 const auth = { cookie: 'hourchit_session=test-token', 'content-type': 'application/x-www-form-urlencoded' };

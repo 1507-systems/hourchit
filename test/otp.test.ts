@@ -1,16 +1,22 @@
 import { describe, it, expect } from 'vitest';
 import {
   CODE_TTL_MINUTES,
-  MAX_ATTEMPTS,
-  checkCode,
+  LONG_CODE_TTL_MINUTES,
+  RATE_WINDOW_MINUTES,
+  SOURCE_BUCKETS,
   expiryFrom,
+  formatLongCode,
   generateCode,
+  generateLongCode,
   generateSessionToken,
   hashSecret,
   isAllowedLogin,
   isoUtc,
   normalizeEmail,
+  parseSubmittedCode,
   rateWindowStart,
+  sourceBucket,
+  sourceNetwork,
   timingSafeEqualHex,
 } from '../src/domain/otp';
 
@@ -84,45 +90,50 @@ describe('login allowlist', () => {
   });
 });
 
-describe('checkCode', () => {
-  const now = '2026-07-30 12:00:00';
-  const base = { code_hash: 'aaaa', expires_at: '2026-07-30 12:05:00', consumed_at: null, attempts: 0 };
-
-  it('accepts a live, unused, correct code', () => {
-    expect(checkCode(base, 'aaaa', now)).toEqual({ ok: true });
+describe('long codes', () => {
+  it('are 16 unambiguous symbols and never repeat', () => {
+    const codes = Array.from({ length: 200 }, () => generateLongCode());
+    for (const code of codes) expect(code).toMatch(/^[A-HJ-NP-Z2-9]{16}$/);
+    expect(new Set(codes).size).toBe(200);
   });
 
-  it('rejects a wrong code', () => {
-    expect(checkCode(base, 'bbbb', now)).toEqual({ ok: false, reason: 'mismatch' });
+  it('read back the way they were printed, or however they were typed', () => {
+    const code = generateLongCode();
+    for (const typed of [formatLongCode(code), code.toLowerCase(), ` ${formatLongCode(code).replace(/-/g, ' ')}\n`]) {
+      expect(parseSubmittedCode(typed)).toEqual({ kind: 'long', code });
+    }
+  });
+});
+
+describe('parseSubmittedCode', () => {
+  it('knows a six digit code', () => {
+    expect(parseSubmittedCode(' 012 345 ')).toEqual({ kind: 'short', code: '012345' });
   });
 
-  it('rejects an expired code even when it is correct', () => {
-    const expired = { ...base, expires_at: '2026-07-30 11:59:59' };
-    expect(checkCode(expired, 'aaaa', now)).toEqual({ ok: false, reason: 'expired' });
+  it('refuses anything else', () => {
+    for (const raw of ['', '12345', '1234567', 'abcdef', '１２３４５６', 'A'.repeat(15), 'O'.repeat(16)]) {
+      expect(parseSubmittedCode(raw)).toBeNull();
+    }
+  });
+});
+
+describe('sources', () => {
+  it('counts IPv4 addresses singly and IPv6 by /48', () => {
+    expect(sourceNetwork('203.0.113.7')).toBe('203.0.113.7');
+    expect(sourceNetwork('2001:db8:1:2::5')).toBe('2001:db8:1');
+    expect(sourceNetwork('2001:0DB8:0001:0002:aaaa:bbbb:cccc:dddd')).toBe('2001:db8:1');
+    expect(sourceNetwork('2001:db8::1')).toBe('2001:db8:0');
+    expect(sourceNetwork('::1')).toBe('0:0:0');
   });
 
-  it('treats the expiry instant itself as expired', () => {
-    const exactly = { ...base, expires_at: now };
-    expect(checkCode(exactly, 'aaaa', now)).toEqual({ ok: false, reason: 'expired' });
-  });
-
-  it('rejects a code that was already redeemed', () => {
-    const used = { ...base, consumed_at: '2026-07-30 11:58:00' };
-    expect(checkCode(used, 'aaaa', now)).toEqual({ ok: false, reason: 'consumed' });
-  });
-
-  it('stops accepting a correct code once the attempt cap is hit', () => {
-    // Six digits is a million combinations, which an unattended script gets
-    // through. The cap is what makes the code space actually finite.
-    const burned = { ...base, attempts: MAX_ATTEMPTS };
-    expect(checkCode(burned, 'aaaa', now)).toEqual({ ok: false, reason: 'too-many-attempts' });
-  });
-
-  it('checks consumption and expiry BEFORE comparing the hash', () => {
-    // A dead code must not be distinguishable from a live one by which
-    // rejection it returns, and a burned row must not be grindable.
-    const dead = { ...base, consumed_at: '2026-07-30 11:00:00', attempts: MAX_ATTEMPTS };
-    expect(checkCode(dead, 'wrong', now)).toEqual({ ok: false, reason: 'consumed' });
+  it('folds into a small keyed group', async () => {
+    const a = await sourceBucket('203.0.113.7', 'k1');
+    expect(a).toBe(await sourceBucket('203.0.113.7', 'k1'));
+    expect(a).toBeGreaterThanOrEqual(0);
+    expect(a).toBeLessThan(SOURCE_BUCKETS);
+    const under = async (key: string) =>
+      Promise.all(Array.from({ length: 8 }, (_, i) => sourceBucket(`203.0.113.${i}`, key)));
+    expect(await under('k1')).not.toEqual(await under('k2'));
   });
 });
 
@@ -133,8 +144,12 @@ describe('time helpers', () => {
 
   it('expires a code TTL minutes out', () => {
     const now = new Date('2026-07-30T12:00:00.000Z');
-    expect(expiryFrom(now)).toBe('2026-07-30 12:10:00');
-    expect(CODE_TTL_MINUTES).toBe(10);
+    expect(expiryFrom(now, CODE_TTL_MINUTES)).toBe('2026-07-30 12:10:00');
+    expect(expiryFrom(now, LONG_CODE_TTL_MINUTES)).toBe('2026-07-30 12:20:00');
+  });
+
+  it('keeps a long code alive for longer than mail can be refused', () => {
+    expect(LONG_CODE_TTL_MINUTES).toBeGreaterThanOrEqual(RATE_WINDOW_MINUTES);
   });
 
   it('looks backwards for the rate window', () => {
