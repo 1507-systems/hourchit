@@ -7,7 +7,7 @@
  * the part that gets unit tests rather than a hopeful integration check.
  */
 
-/** How long a freshly issued code stays redeemable. */
+/** How long a six digit code stays redeemable. */
 export const CODE_TTL_MINUTES = 10;
 
 /** Guesses allowed against a single short code before it is dead. */
@@ -16,6 +16,16 @@ export const MAX_ATTEMPTS = 5;
 /** Codes a single address may request inside RATE_WINDOW_MINUTES. */
 export const MAX_CODES_PER_WINDOW = 3;
 export const RATE_WINDOW_MINUTES = 15;
+
+/**
+ * How long a long code stays redeemable.
+ *
+ * It MUST outlive the window above. Once the window is used up no mail is sent
+ * until it passes, and the long code already in the mailbox is the only way in.
+ * The extra minutes are for somebody refused at the very end of the window, who
+ * still has to find that code and type it.
+ */
+export const LONG_CODE_TTL_MINUTES = RATE_WINDOW_MINUTES + 5;
 
 /**
  * Unused codes an address may be sent in a day at that rate. Past this, mail
@@ -149,7 +159,7 @@ export function generateSessionToken(): string {
  * SHA-256, hex. Used for codes and session tokens alike.
  *
  * NOT a password hash, and deliberately not one: these are high-entropy values
- * with a ten minute (or thirty day) life, so there is nothing for bcrypt-style
+ * that live for minutes (or thirty days), so there is nothing for bcrypt-style
  * work factors to protect against, and a slow hash on every request would be a
  * denial-of-service surface rather than a defence.
  */
@@ -198,7 +208,7 @@ export function isoUtc(d: Date): string {
   return d.toISOString().replace('T', ' ').slice(0, 19);
 }
 
-export function expiryFrom(now: Date, minutes = CODE_TTL_MINUTES): string {
+export function expiryFrom(now: Date, minutes: number): string {
   return isoUtc(new Date(now.getTime() + minutes * 60_000));
 }
 

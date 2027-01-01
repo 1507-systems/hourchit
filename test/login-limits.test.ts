@@ -287,7 +287,118 @@ describe('a stranger cannot lock out the real user', () => {
     }
     // Windows 1-3: three each. Window 4: one more reaches ten. 5-8: one each.
     expect(s.mail).toHaveLength(14);
-    expect(s.mail.slice(10).every((m) => LONG_CODE.test(m.subject))).toBe(true);
+    // From the tenth on, because that is the one that stops mail for a while.
+    expect(s.mail.slice(9).every((m) => LONG_CODE.test(m.subject))).toBe(true);
+  });
+});
+
+describe('whenever mail is refused, a working long code is already in the mailbox', () => {
+  const T0 = Date.UTC(2027, 0, 1);
+  const at = (minutes: number) => vi.setSystemTime(new Date(T0 + minutes * 60_000));
+  const clock = () => vi.useFakeTimers({ now: new Date(T0), toFake: ['Date'] });
+
+  /** What the owner does: ask, then try whatever the mailbox holds, newest first. */
+  async function ownerSignsIn(s: ReturnType<typeof setup>): Promise<boolean> {
+    const mine = await s.ask(ip(1));
+    if (mine.short) return signedIn(await s.verify(ip(1), mine.challenge, mine.short));
+    const longs = s.mail.map((m) => LONG_CODE.exec(m.subject)?.[0]).filter(Boolean).reverse();
+    for (const code of longs.slice(0, 3)) {
+      if (signedIn(await s.verify(ip(1), mine.challenge, code!))) return true;
+    }
+    return false;
+  }
+
+  it.each([0, 1, 5, 9, 10, 11, 12, 13, 14, 15, 16])(
+    'after a stranger uses up the window: owner at minute %i',
+    async (minute) => {
+      const s = setup();
+      clock();
+      for (let k = 0; k < 3; k++) await s.ask(ip(60 + k));
+      at(minute);
+      expect(await ownerSignsIn(s)).toBe(true);
+    },
+  );
+
+  it.each([0, 1, 5, 9, 10, 11, 14, 15])(
+    'after a stranger causes the tenth unused code of the day: owner %i minutes later',
+    async (minute) => {
+      const s = setup();
+      clock();
+      for (const start of [0, 16, 32]) {
+        at(start);
+        for (let k = 0; k < 3; k++) await s.ask(ip(60 + k));
+      }
+      at(48);
+      await s.ask(ip(66));
+      expect(s.mail).toHaveLength(10);
+      at(48 + minute);
+      expect(await ownerSignsIn(s)).toBe(true);
+    },
+  );
+
+  it('when the stranger repeats it every 15 minutes, at every retry', async () => {
+    for (let retry = 0; retry < 12; retry++) {
+      const s = setup();
+      clock();
+      for (let round = 0; round <= retry; round++) {
+        at(round * 15);
+        for (let k = 0; k < 3; k++) await s.ask(ip(60 + k));
+      }
+      at(retry * 15 + 11);
+      expect(await ownerSignsIn(s), `retry ${retry}`).toBe(true);
+    }
+  });
+
+  it('on a second device, after a sign-in cancelled the codes in the window', async () => {
+    const s = setup();
+    clock();
+    for (let k = 0; k < 3; k++) await s.ask(ip(60 + k));
+    at(1);
+    expect(await ownerSignsIn(s)).toBe(true);
+    at(2);
+    expect(await ownerSignsIn(s)).toBe(true);
+  });
+
+  it('under three days of random requests and sign-ins, with time left to type it', async () => {
+    // Seeded, so a failure repeats.
+    let seed = 20270101;
+    const random = () => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return seed / 2 ** 32;
+    };
+    const s = setup();
+    clock();
+    let refused = 0;
+    for (let seconds = 0; seconds < 3 * 86_400; seconds += Math.floor(random() ** 3 * 2400)) {
+      at(seconds / 60);
+      if (random() < 0.05) {
+        expect(await ownerSignsIn(s), `owner at ${seconds}s`).toBe(true);
+        continue;
+      }
+      if ((await s.ask(ip(66))).sent) continue;
+      refused++;
+      const inFiveMinutes = new Date(T0 + (seconds + 299) * 1000);
+      const { n } = s.sql
+        .prepare(
+          `SELECT COUNT(*) AS n FROM login_codes
+            WHERE kind = 'long' AND consumed_at IS NULL AND expires_at > ?`,
+        )
+        .get(inFiveMinutes.toISOString().replace('T', ' ').slice(0, 19)) as { n: number };
+      expect(n, `refused at ${seconds}s`).toBeGreaterThan(0);
+    }
+    expect(refused).toBeGreaterThan(50);
+  }, 30_000);
+
+  it('says how long each kind lasts, in the email and on the page', async () => {
+    const s = setup();
+    const first = await s.ask(ip(1));
+    expect(first.sent.text).toContain('expires in 10 minutes');
+    await s.ask(ip(1));
+    const last = await s.ask(ip(1));
+    expect(last.sent.text).toContain('expires in 20 minutes');
+    // One page for everybody, so it has to cover both.
+    expect(last.html).toMatch(/within 10\s+minutes/);
+    expect(last.html).toMatch(/last\s+20 minutes/);
   });
 });
 
@@ -300,6 +411,8 @@ describe('a real sign-in', () => {
     expect(signedIn(await s.verify(ip(1), a.challenge, a.short!))).toBe(true);
     const spent = await s.ask(ip(2));
     for (let i = 1; i <= 5; i++) await s.verify(ip(2), spent.challenge, wrong(spent.short!, i));
+    // The third request since that sign-in is the one answered with a long code.
+    await s.ask(ip(3));
     const long = await s.ask(ip(3));
     expect(signedIn(await s.verify(ip(3), long.challenge, long.long!))).toBe(true);
 

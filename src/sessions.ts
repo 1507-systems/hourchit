@@ -12,11 +12,15 @@
  *
  * THE OTHER RULE: no limit may end in refusing the real user, because anybody
  * who knows an operator's address (it is printed on every invoice) could reach
- * the limit on purpose. Limits end in a longer code instead.
+ * the limit on purpose. Limits end in a longer code instead. When even mail has
+ * to stop for a while, a long code that still works must already be in the
+ * mailbox; issueCode says how that is kept true.
  */
 import type { Env } from './env';
 import {
   type CodeKind,
+  CODE_TTL_MINUTES,
+  LONG_CODE_TTL_MINUTES,
   MAX_ATTEMPTS,
   MAX_CODES_PER_WINDOW,
   MAX_GUESSES_PER_SOURCE_HOUR,
@@ -91,10 +95,18 @@ const MISSES = `(SELECT COALESCE(SUM(attempts - (redeemed_at IS NOT NULL)), 0)
  * out:
  *
  *   - the address or the visitor's source is over its guess limit;
- *   - this is the LAST code the address may be sent in this window. Anyone can
- *     use up the requests, and every short code they trigger is useless to the
- *     real user. A long code is not tied to the page that asked, so whoever
- *     triggered it, the person reading the mailbox can sign in with it.
+ *   - this is the LAST code before mail stops for a while, under either send
+ *     limit. Anyone can use up the requests, and every short code they trigger
+ *     is useless to the real user. A long code is not tied to the page that
+ *     asked, so whoever triggered it, the person reading the mailbox can sign
+ *     in with it.
+ *
+ * So nothing is ever refused without a working long code in the mailbox. Three
+ * things keep that true, and each has a test: both send limits turn to long
+ * codes ONE BEFORE they refuse; a long code outlives the window; and codes that
+ * a sign-in cancelled no longer count towards the window, because they cannot
+ * be used. Only the real user can sign in, so a stranger cannot use that last
+ * one to get more mail sent, and it gives back no wrong guesses.
  *
  * Which kind, and whether to send at all, is decided inside the INSERT so that
  * simultaneous requests cannot all take the same slot.
@@ -112,7 +124,8 @@ export async function issueCode(
     .prepare(
       `WITH recent AS (
          SELECT
-           (SELECT COUNT(*) FROM login_codes WHERE email = ?1 AND created_at > ?3) AS in_window,
+           (SELECT COUNT(*) FROM login_codes
+             WHERE email = ?1 AND created_at > ?3 AND consumed_at IS NULL) AS in_window,
            (SELECT COUNT(*) FROM login_codes
              WHERE email = ?1 AND created_at > ?4 AND redeemed_at IS NULL) AS unused_today,
            ${MISSES} AS misses,
@@ -121,14 +134,15 @@ export async function issueCode(
        ), decision AS (
          SELECT in_window, unused_today,
                 CASE WHEN in_window < ${MAX_CODES_PER_WINDOW - 1}
-                      AND unused_today < ${MAX_UNUSED_CODES_PER_DAY}
+                      AND unused_today < ${MAX_UNUSED_CODES_PER_DAY - 1}
                       AND misses < ${MAX_MISSES_PER_ADDRESS}
                       AND source_guesses < ${MAX_GUESSES_PER_SOURCE_HOUR}
                      THEN 'short' ELSE 'long' END AS kind
            FROM recent
        )
        INSERT INTO login_codes (email, kind, code_hash, challenge_hash, created_at, expires_at)
-       SELECT ?1, kind, CASE kind WHEN 'short' THEN ?7 ELSE ?8 END, ?9, ?10, ?11
+       SELECT ?1, kind, CASE kind WHEN 'short' THEN ?7 ELSE ?8 END, ?9, ?10,
+              CASE kind WHEN 'short' THEN ?11 ELSE ?12 END
          FROM decision
         WHERE in_window < ${MAX_CODES_PER_WINDOW}
           AND (unused_today < ${MAX_UNUSED_CODES_PER_DAY} OR in_window = 0)
@@ -145,7 +159,8 @@ export async function issueCode(
       await hashSecret(long),
       await hashSecret(request.challenge),
       isoUtc(now),
-      expiryFrom(now),
+      expiryFrom(now, CODE_TTL_MINUTES),
+      expiryFrom(now, LONG_CODE_TTL_MINUTES),
     )
     .first<{ kind: CodeKind }>();
   if (!row) return null;

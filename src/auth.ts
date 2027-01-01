@@ -11,7 +11,15 @@ import {
   wordmark,
 } from './ui/theme';
 import { loadProfile } from './config/profiles';
-import { generateSessionToken, isAllowedLogin, normalizeEmail, sourceBucket } from './domain/otp';
+import {
+  CODE_TTL_MINUTES,
+  LONG_CODE_TTL_MINUTES,
+  RATE_WINDOW_MINUTES,
+  generateSessionToken,
+  isAllowedLogin,
+  normalizeEmail,
+  sourceBucket,
+} from './domain/otp';
 import {
   claimSourceGuess,
   createBreakGlassSession,
@@ -179,7 +187,7 @@ export function codePage(c: Ctx, email: string, challenge: string, error = ''): 
       'Enter your code',
       `${error ? `<p class="err">${esc(error)}</p>` : ''}
 <p class="note">If <strong>${esc(email)}</strong> can sign in, a code is on its way.
-It expires in 10 minutes. Enter it on this page.</p>
+Enter it on this page within ${CODE_TTL_MINUTES} minutes.</p>
 <form method="post" action="/login/verify">
 ${hidden}
 <label>Code<input name="code" inputmode="numeric" autocomplete="one-time-code"
@@ -187,8 +195,8 @@ ${hidden}
 <button type="submit">Sign in</button>
 </form>
 <details class="note"><summary>Have a longer code?</summary>
-<p>We sometimes email a longer code made of letters and numbers. Any one from the last
-10 minutes works here, even if you did not ask for it.</p>
+<p>We sometimes email a longer code made of letters and numbers. The newest one
+from the last ${LONG_CODE_TTL_MINUTES} minutes works here, even if you did not ask for it.</p>
 <form method="post" action="/login/verify">
 ${hidden}
 <label>Longer code<input type="text" name="code" autocomplete="off" autocapitalize="characters"
@@ -196,7 +204,8 @@ ${hidden}
 <button type="submit">Sign in with longer code</button>
 </form>
 </details>
-<p class="note">No email after a few minutes? Wait 15 minutes, then
+<p class="note">No new email after a few minutes? Look for a longer code sent in the last
+${LONG_CODE_TTL_MINUTES} minutes and use it above. If there is none, wait ${RATE_WINDOW_MINUTES} minutes, then
 <a href="/login">ask again or use a different address</a>.</p>`,
     ),
   );

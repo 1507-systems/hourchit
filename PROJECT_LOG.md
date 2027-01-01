@@ -375,3 +375,12 @@ failed code gets one message.
 Also checked on local workerd and D1, not only the test adapter: 60 simultaneous
 wrong guesses recorded 5 attempts, and 3 simultaneous uses of one right code
 signed in once.
+
+Review follow-up: a stranger could still lock the operator out for short spells,
+because mail could be refused with no usable long code in the mailbox. That
+happened from minute 10 to 15 after a burst of three requests, for 15 minutes
+after the tenth unused code of a day, and on a second device straight after a
+sign-in. Fixed by a 20 minute life for long codes, by making the tenth code long,
+and by not counting codes that a sign-in cancelled. Tests cover each case and a
+seeded three-day random run, and the three cases were repeated on local workerd
+and D1.

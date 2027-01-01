@@ -22,7 +22,12 @@
  * the Email Sending metrics instead, or the absence of a thrown error here.
  */
 
-import { type CodeKind, formatLongCode } from '../domain/otp';
+import {
+  type CodeKind,
+  CODE_TTL_MINUTES,
+  LONG_CODE_TTL_MINUTES,
+  formatLongCode,
+} from '../domain/otp';
 
 /**
  * Structural type for the binding rather than an import.
@@ -151,6 +156,7 @@ export function loginCodeMessage(
   businessName: string,
 ): OutboundMessage {
   const code = issued.kind === 'long' ? formatLongCode(issued.code) : issued.code;
+  const minutes = issued.kind === 'long' ? LONG_CODE_TTL_MINUTES : CODE_TTL_MINUTES;
   return {
     to,
     subject: `${code} is your ${businessName} sign-in code`,
@@ -159,7 +165,7 @@ export function loginCodeMessage(
       ``,
       `    ${code}`,
       ``,
-      `It expires in 10 minutes and can only be used once.`,
+      `It expires in ${minutes} minutes and can only be used once.`,
       ``,
       ...(issued.kind === 'long'
         ? [

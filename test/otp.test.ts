@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import {
   CODE_TTL_MINUTES,
+  LONG_CODE_TTL_MINUTES,
+  RATE_WINDOW_MINUTES,
   SOURCE_BUCKETS,
   expiryFrom,
   formatLongCode,
@@ -142,8 +144,12 @@ describe('time helpers', () => {
 
   it('expires a code TTL minutes out', () => {
     const now = new Date('2026-07-30T12:00:00.000Z');
-    expect(expiryFrom(now)).toBe('2026-07-30 12:10:00');
-    expect(CODE_TTL_MINUTES).toBe(10);
+    expect(expiryFrom(now, CODE_TTL_MINUTES)).toBe('2026-07-30 12:10:00');
+    expect(expiryFrom(now, LONG_CODE_TTL_MINUTES)).toBe('2026-07-30 12:20:00');
+  });
+
+  it('keeps a long code alive for longer than mail can be refused', () => {
+    expect(LONG_CODE_TTL_MINUTES).toBeGreaterThanOrEqual(RATE_WINDOW_MINUTES);
   });
 
   it('looks backwards for the rate window', () => {
