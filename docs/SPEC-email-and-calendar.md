@@ -34,8 +34,10 @@ AP clerk is not a cancellation. The model must know the difference.
 Two of HourChit's founding assumptions stop holding, and both belong in
 `SECURITY.md` before any of this ships.
 
-**1. There is now an unauthenticated write path.** Today every route is behind
-one shared token and the app fails closed. Inbound email is, by construction,
+**1. There is now an unauthenticated write path.** Today every route except
+sign-in, sign-out and the health check is behind a session (an emailed
+one-time code, or the break-glass `ACCESS_TOKEN`) and the app fails closed.
+Inbound email is, by construction,
 input from the open internet that nobody authenticated. It must therefore never
 mutate billable state directly. Inbound mail may only ever create a **draft** or
 a **message**; a human promotes it.
