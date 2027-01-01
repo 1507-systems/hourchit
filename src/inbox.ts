@@ -166,7 +166,10 @@ export async function storeInbound(
           : 0;
     let r2Key: string | null = null;
     if (env.MAIL_RAW && att.content instanceof ArrayBuffer) {
-      r2Key = `att/${messageRowId}/${att.filename || 'attachment'}`;
+      // A random key, never the sender's filename: two attachments with one
+      // name in the same message must not overwrite each other, and the name
+      // is untrusted text. The filename is kept in the attachments row.
+      r2Key = `att/${messageRowId}/${crypto.randomUUID()}`;
       await env.MAIL_RAW.put(r2Key, att.content);
     }
     // filed_at is left NULL: filing to the client document store is a separate
