@@ -11,6 +11,13 @@ import type { Env } from './env';
 import { mailboxFor } from './domain/inbound';
 import { parseRaw, storeInbound } from './inbox';
 
+/**
+ * Largest message stored. Anyone on the internet can send to this address, so
+ * without a cap one sender could fill the database and the bucket. Rejected
+ * mail bounces to the sender with the reason below.
+ */
+export const MAX_INBOUND_BYTES = 20 * 1024 * 1024;
+
 export async function handleEmail(
   message: ForwardableEmailMessage,
   env: Env,
@@ -24,6 +31,11 @@ export async function handleEmail(
   // do not store must not look delivered to the sender.
   if (mailbox === null) {
     message.setReject(`No mailbox for ${message.to}`);
+    return;
+  }
+
+  if (message.rawSize > MAX_INBOUND_BYTES) {
+    message.setReject('Message too large');
     return;
   }
 
