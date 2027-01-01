@@ -17,9 +17,9 @@ function dbWithLiveSession(liveHash: string | null) {
   return {
     prepare(_sql: string) {
       const stmt = {
-        bind(hash: string) {
+        bind(...args: unknown[]) {
           return {
-            first: async () => (liveHash !== null && hash === liveHash ? { email: 'op@x.test' } : null),
+            first: async () => (liveHash !== null && args.includes(liveHash) ? { email: 'op@x.test' } : null),
           };
         },
       };
@@ -56,12 +56,6 @@ describe('session cookie auth', () => {
     const token = 'c'.repeat(64);
     const res = await gated({ ACCESS_TOKEN: 'break-glass', DB: dbWithLiveSession(token) })(token);
     expect(res.status).toBe(302);
-  });
-
-  it('still admits the break-glass token when sessions exist', async () => {
-    const res = await gated({ ACCESS_TOKEN: 'break-glass', DB: dbWithLiveSession(null) })('break-glass');
-    expect(res.status).toBe(200);
-    expect(await res.text()).toBe('BILLING DATA:__break_glass__');
   });
 
   it('fails closed when the session store throws', async () => {

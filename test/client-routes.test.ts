@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { app } from '../src/index';
 import type { Env } from '../src/env';
+import { withTestSession } from './helpers/session';
 import type { InvoiceDeliveryMode } from '../src/domain/invoice-delivery';
 
 /**
@@ -102,7 +103,7 @@ function fakeDb(opts: { tenantDefault?: InvoiceDeliveryMode | null; customers?: 
 function env(opts: Parameters<typeof fakeDb>[0] = {}) {
   const { db, settings, customers } = fakeDb(opts);
   return {
-    e: { TENANT_PROFILE: 'core', ACCESS_TOKEN: 'test-token', DB: db } as unknown as Env,
+    e: { TENANT_PROFILE: 'core', ACCESS_TOKEN: 'test-token', DB: withTestSession(db) } as unknown as Env,
     settings,
     customers,
   };

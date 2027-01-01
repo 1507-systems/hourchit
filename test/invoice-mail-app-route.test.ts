@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { app } from '../src/index';
 import type { Env } from '../src/env';
+import { withTestSession } from './helpers/session';
 import type { InvoiceDeliveryMode } from '../src/domain/invoice-delivery';
 
 /**
@@ -85,7 +86,7 @@ function fakeDb(over: { invoice?: typeof INVOICE; customer?: typeof CUSTOMER } =
 function env(over: Partial<Env> = {}, dbOver = {}) {
   const { db, writes } = fakeDb(dbOver);
   return {
-    e: { TENANT_PROFILE: 'core', ACCESS_TOKEN: 'test-token', DB: db, ...over } as unknown as Env,
+    e: { TENANT_PROFILE: 'core', ACCESS_TOKEN: 'test-token', DB: withTestSession(db), ...over } as unknown as Env,
     writes,
   };
 }

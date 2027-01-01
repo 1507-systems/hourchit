@@ -31,7 +31,7 @@ generic core** plus a **configured** deployment for the client's use case.
 | Distance | Stored per-route one-way miles, ×2 | Works with zero API keys; provider seam for Google Maps later |
 | Config | Per-tenant JSON profile | Generic core; specialization lives in one file |
 | Portability | No `account_id` in wrangler; `CLOUDFLARE_ACCOUNT_ID` at deploy | Same repo → any account |
-| Auth | Single shared token (cookie gate) | One user; keeps it off the open web |
+| Auth | Emailed one-time code, with a break-glass token | One user; keeps it off the open web. Limits are in SPEC.md |
 
 ## Core vs. configured
 

@@ -106,14 +106,23 @@ describe('sendMail', () => {
 
 describe('loginCodeMessage', () => {
   it('puts the code in the subject so it reads from a lock screen', () => {
-    const m = loginCodeMessage('op@x.test', '123456', 'Tarnsby A/V Services LLC');
+    const m = loginCodeMessage('op@x.test', { kind: 'short', code: '123456' }, 'Tarnsby A/V Services LLC');
     expect(m.subject).toContain('123456');
     expect(m.text).toContain('123456');
     expect(m.to).toBe('op@x.test');
   });
 
   it('contains no link, so the code cannot be phished by forwarding', () => {
-    const m = loginCodeMessage('op@x.test', '123456', 'X');
+    const m = loginCodeMessage('op@x.test', { kind: 'short', code: '123456' }, 'X');
+    expect(m.text).not.toMatch(/https?:\/\//);
+  });
+
+  it('prints a long code in groups and says how to use it', () => {
+    const m = loginCodeMessage('op@x.test', { kind: 'long', code: 'ABCDEFGHJKLMNPQR' }, 'X');
+    expect(m.subject).toBe('ABCD-EFGH-JKLM-NPQR is your X sign-in code');
+    expect(m.text).toContain('Have a longer code?');
+    // Only true of a short code, which is tied to the page that asked for it.
+    expect(m.text).not.toContain('Nobody can');
     expect(m.text).not.toMatch(/https?:\/\//);
   });
 });
