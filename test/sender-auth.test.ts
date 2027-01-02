@@ -5,6 +5,7 @@ import {
   parseMailboxes,
   parsePolicy,
   parseVerdict,
+  singleFromDomain,
 } from '../src/domain/sender-auth';
 import { sqliteEnv } from './helpers/sqlite-env';
 
@@ -38,7 +39,7 @@ describe('parseVerdict', () => {
   const h = (value: string, key = 'Authentication-Results') => ({ key, value });
   it('reads the Cloudflare stamp', () => {
     const v = parseVerdict([h('mx.cloudflare.net; dkim=pass header.d=a.test; spf=pass (ok) smtp.mailfrom=a; dmarc=pass header.from=a.test')]);
-    expect(v).toEqual({ present: true, dmarc: 'pass', spf: 'pass', dkim: 'pass' });
+    expect(v).toEqual({ present: true, dmarc: 'pass', dmarcFrom: 'a.test', spf: 'pass', dkim: 'pass' });
   });
   it('ignores a header from another server id', () => {
     expect(parseVerdict([h('mail.evil.test; dmarc=pass')]).present).toBe(false);
@@ -69,37 +70,87 @@ describe('parseVerdict', () => {
 });
 
 describe('decide', () => {
-  const v = (dmarc: string | null, spf: string | null, dkim: string | null) => ({ present: true, dmarc, spf, dkim });
-  it('rejects DMARC fail', () => expect(decide(v('fail', 'pass', 'pass'), 'reject')).toEqual({ action: 'reject' }));
+  const v = (dmarc: string | null, spf: string | null, dkim: string | null) => ({ present: true, dmarc, dmarcFrom: null, spf, dkim });
+  it('rejects DMARC fail', () => expect(decide(v('fail', 'pass', 'pass'), 'reject', 'client.test')).toEqual({ action: 'reject' }));
   it('rejects spf+dkim fail when there is no DMARC policy', () => {
-    expect(decide(v(null, 'fail', 'fail'), 'reject').action).toBe('reject');
-    expect(decide(v('none', 'fail', 'fail'), 'reject').action).toBe('reject');
+    expect(decide(v(null, 'fail', 'fail'), 'reject', 'client.test').action).toBe('reject');
+    expect(decide(v('none', 'fail', 'fail'), 'reject', 'client.test').action).toBe('reject');
   });
   it('does not reject when only one of spf/dkim fails', () => {
-    expect(decide(v(null, 'fail', null), 'reject')).toEqual({ action: 'accept', status: 'unverified' });
-    expect(decide(v(null, 'fail', 'pass'), 'reject')).toEqual({ action: 'accept', status: 'unverified' });
+    expect(decide(v(null, 'fail', null), 'reject', 'client.test')).toEqual({ action: 'accept', status: 'unverified' });
+    expect(decide(v(null, 'fail', 'pass'), 'reject', 'client.test')).toEqual({ action: 'accept', status: 'unverified' });
   });
   it('treats softfail and neutral as inconclusive', () => {
-    expect(decide(v(null, 'softfail', 'softfail'), 'reject')).toEqual({ action: 'accept', status: 'unverified' });
-    expect(decide(v('temperror', 'neutral', null), 'reject').action).toBe('accept');
+    expect(decide(v(null, 'softfail', 'softfail'), 'reject', 'client.test')).toEqual({ action: 'accept', status: 'unverified' });
+    expect(decide(v('temperror', 'neutral', null), 'reject', 'client.test').action).toBe('accept');
   });
   it('flag policy never rejects', () => {
-    expect(decide(v('fail', 'fail', 'fail'), 'flag')).toEqual({ action: 'accept', status: 'unverified' });
+    expect(decide(v('fail', 'fail', 'fail'), 'flag', 'client.test')).toEqual({ action: 'accept', status: 'unverified' });
   });
   it('no verdict is accepted unverified', () => {
-    expect(decide({ present: false, dmarc: null, spf: null, dkim: null }, 'reject')).toEqual({ action: 'accept', status: 'unverified' });
+    expect(decide({ present: false, dmarc: null, dmarcFrom: null, spf: null, dkim: null }, 'reject', 'client.test')).toEqual({ action: 'accept', status: 'unverified' });
   });
 });
 
 describe('alignment', () => {
-  const v = (dmarc: string | null, spf: string | null, dkim: string | null) => ({ present: true, dmarc, spf, dkim });
+  const v = (dmarc: string | null, spf: string | null, dkim: string | null) => ({ present: true, dmarc, dmarcFrom: null, spf, dkim });
   it('a bare SPF or DKIM pass without a DMARC pass is unverified', () => {
-    expect(decide(v(null, 'pass', 'pass'), 'flag')).toEqual({ action: 'accept', status: 'unverified' });
-    expect(decide(v('none', 'pass', 'pass'), 'reject')).toEqual({ action: 'accept', status: 'unverified' });
-    expect(decide(v(null, null, 'pass'), 'flag')).toEqual({ action: 'accept', status: 'unverified' });
+    expect(decide(v(null, 'pass', 'pass'), 'flag', 'client.test')).toEqual({ action: 'accept', status: 'unverified' });
+    expect(decide(v('none', 'pass', 'pass'), 'reject', 'client.test')).toEqual({ action: 'accept', status: 'unverified' });
+    expect(decide(v(null, null, 'pass'), 'flag', 'client.test')).toEqual({ action: 'accept', status: 'unverified' });
   });
   it('a DMARC pass is pass', () => {
-    expect(decide(v('pass', null, null), 'flag')).toEqual({ action: 'accept', status: 'pass' });
+    expect(decide({ ...v('pass', null, null), dmarcFrom: 'client.test' }, 'flag', 'client.test')).toEqual({ action: 'accept', status: 'pass' });
+  });
+});
+
+describe('DMARC pass is tied to the attributed From address', () => {
+  const pass = (from: string | null) => ({ present: true, dmarc: 'pass', dmarcFrom: from, spf: null, dkim: null });
+  const H = (key: string, value: string) => ({ key, value });
+  it('header.from must equal the From domain', () => {
+    expect(decide(pass('attacker.test'), 'flag', 'client.test')).toEqual({ action: 'accept', status: 'unverified' });
+    expect(decide(pass(null), 'flag', 'client.test')).toEqual({ action: 'accept', status: 'unverified' });
+    expect(decide(pass('client.test'), 'flag', null)).toEqual({ action: 'accept', status: 'unverified' });
+  });
+  it('singleFromDomain: one header, one address only', () => {
+    expect(singleFromDomain([H('From', 'Bob <B@Client.test>')], 'b@client.test')).toBe('client.test');
+    expect(singleFromDomain([H('From', '"a@b.test, x" <b@client.test>')], 'b@client.test')).toBe('client.test');
+    expect(singleFromDomain([H('From', 'b@client.test'), H('From', 'a@attacker.test')], 'b@client.test')).toBeNull();
+    expect(singleFromDomain([H('From', 'b@client.test, a@attacker.test')], 'b@client.test')).toBeNull();
+    expect(singleFromDomain([H('From', 'g: b@client.test, a@attacker.test;')], 'b@client.test')).toBeNull();
+    expect(singleFromDomain([], 'b@client.test')).toBeNull();
+  });
+  it('parseVerdict captures header.from', () => {
+    expect(parseVerdict([H('Authentication-Results', 'mx.cloudflare.net; dmarc=pass header.from=Attacker.test')]).dmarcFrom).toBe('attacker.test');
+  });
+  const seed = (d: ReturnType<typeof sqliteEnv>) => {
+    d.sql.prepare("INSERT INTO customers (name) VALUES ('C')").run();
+    d.sql.prepare("INSERT INTO contacts (customer_id, email, name) VALUES (1, 'client@client.test', 'x')").run();
+  };
+  const store = async (m: ReturnType<typeof mail>) => {
+    const d = sqliteEnv();
+    seed(d);
+    Object.assign(d.env as any, { TENANT_MAIL_DOMAIN: 'tenant.test' });
+    await handleEmail(m.message, d.env);
+    return d.sql.prepare('SELECT auth_status, contact_id FROM messages').get() as any;
+  };
+  it('real pass for attacker.test with a client From header is unverified, unattributed', async () => {
+    const row = await store(mail({ headers: [`${CF} dmarc=pass header.from=attacker.test`] }));
+    expect(row).toEqual({ auth_status: 'unverified', contact_id: null });
+  });
+  it('duplicate From headers: unverified even with a matching pass', async () => {
+    const row = await store(mail({ headers: [`${CF} dmarc=pass header.from=client.test`, 'From: a@attacker.test'] }));
+    expect(row).toEqual({ auth_status: 'unverified', contact_id: null });
+  });
+  it('multi-address From: unverified even with a matching pass', async () => {
+    const row = await store(mail({ from: 'client@client.test, a@attacker.test', headers: [`${CF} dmarc=pass header.from=attacker.test`] }));
+    expect(row).toEqual({ auth_status: 'unverified', contact_id: null });
+    const row2 = await store(mail({ from: 'client@client.test, a@attacker.test', headers: [`${CF} dmarc=pass header.from=client.test`] }));
+    expect(row2).toEqual({ auth_status: 'unverified', contact_id: null });
+  });
+  it('matching single From still passes and is attributed', async () => {
+    const row = await store(mail({ headers: [`${CF} dmarc=pass header.from=client.test`] }));
+    expect(row).toEqual({ auth_status: 'pass', contact_id: 1 });
   });
 });
 
@@ -134,7 +185,7 @@ describe('handleEmail sender authentication', () => {
   });
 
   it('stores an authenticated message as pass', async () => {
-    const m = mail({ headers: [`${CF} dmarc=pass`] });
+    const m = mail({ headers: [`${CF} dmarc=pass header.from=client.test`] });
     const { rows } = await run(m);
     expect(m.out.rejected).toBe('');
     expect(rows).toEqual([{ auth_status: 'pass', contact_id: null }]);
@@ -155,7 +206,7 @@ describe('handleEmail sender authentication', () => {
   });
 
   it('spoofed verdict: a sender-written pass placed after the real fail does not rescue the mail (still rejected)', async () => {
-    const m = mail({ headers: [`${CF} dmarc=fail`, 'Received: from x', `${CF} dmarc=pass`] });
+    const m = mail({ headers: [`${CF} dmarc=fail`, 'Received: from x', `${CF} dmarc=pass header.from=client.test`] });
     const { rows } = await run(m, { INBOUND_AUTH_POLICY: 'reject' });
     // Only the topmost header counts, so the real fail still rejects.
     expect(m.out.rejected).toBe(REJECT_AUTH);
@@ -163,13 +214,13 @@ describe('handleEmail sender authentication', () => {
   });
 
   it('spoofed verdict: a sender-written pass under a foreign top header is not trusted', async () => {
-    const m = mail({ headers: ['Authentication-Results: evil.test; none', `${CF} dmarc=pass`] });
+    const m = mail({ headers: ['Authentication-Results: evil.test; none', `${CF} dmarc=pass header.from=client.test`] });
     const { rows } = await run(m);
     expect(rows[0].auth_status).toBe('unverified');
   });
 
   it('spoofed verdict: a lone forged pass cannot make a failing message pass beyond unverified when another server id is on top', async () => {
-    const m = mail({ headers: ['Authentication-Results: other.test; dmarc=fail', `${CF} dmarc=pass`] });
+    const m = mail({ headers: ['Authentication-Results: other.test; dmarc=fail', `${CF} dmarc=pass header.from=client.test`] });
     const { rows } = await run(m);
     expect(rows[0].auth_status).toBe('unverified');
   });
@@ -197,7 +248,7 @@ describe('handleEmail sender authentication', () => {
       d.sql.prepare("INSERT INTO customers (name) VALUES ('C')").run();
       d.sql.prepare("INSERT INTO contacts (customer_id, email, name) VALUES (1, 'client@client.test', 'x')").run();
     };
-    for (const [hdr, expected] of [[`${CF} dmarc=pass`, 1], [undefined, null]] as const) {
+    for (const [hdr, expected] of [[`${CF} dmarc=pass header.from=client.test`, 1], [undefined, null]] as const) {
       const d = sqliteEnv();
       seed(d);
       Object.assign(d.env as any, { TENANT_MAIL_DOMAIN: 'tenant.test' });
@@ -208,7 +259,7 @@ describe('handleEmail sender authentication', () => {
 
   it('logs the decision without addresses, subject or body', async () => {
     const spy = vi.spyOn(console, 'log').mockImplementation(() => {});
-    await run(mail({ headers: [`${CF} dmarc=pass`] }));
+    await run(mail({ headers: [`${CF} dmarc=pass header.from=client.test`] }));
     const logged = spy.mock.calls.map((c) => String(c[0])).join('\n');
     spy.mockRestore();
     expect(logged).toContain('"decision":"pass"');
@@ -218,7 +269,7 @@ describe('handleEmail sender authentication', () => {
 
 describe('handleEmail mailbox allowlist', () => {
   it('rejects an unconfigured mailbox with the same reason as a foreign domain', async () => {
-    const m = mail({ to: 'other@tenant.test', headers: [`${CF} dmarc=pass`] });
+    const m = mail({ to: 'other@tenant.test', headers: [`${CF} dmarc=pass header.from=client.test`] });
     const { rows } = await run(m, { INBOUND_MAILBOXES: 'billing,hello' });
     expect(m.out.rejected).toBe(REJECT_RECIPIENT);
     expect(rows).toEqual([]);
@@ -228,7 +279,7 @@ describe('handleEmail mailbox allowlist', () => {
   });
 
   it('accepts a configured mailbox, including subaddressing', async () => {
-    const m = mail({ to: 'Billing+x@tenant.test', headers: [`${CF} dmarc=pass`] });
+    const m = mail({ to: 'Billing+x@tenant.test', headers: [`${CF} dmarc=pass header.from=client.test`] });
     const { rows } = await run(m, { INBOUND_MAILBOXES: 'billing' });
     expect(m.out.rejected).toBe('');
     expect(rows.length).toBe(1);

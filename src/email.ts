@@ -10,7 +10,7 @@
 import type { Env } from './env';
 import { mailboxFor } from './domain/inbound';
 import { parseRaw, storeInbound } from './inbox';
-import { decide, parseMailboxes, parsePolicy, parseVerdict } from './domain/sender-auth';
+import { decide, parseMailboxes, parsePolicy, parseVerdict, singleFromDomain } from './domain/sender-auth';
 
 /**
  * One neutral reason for every "not accepted" outcome about the recipient, so
@@ -64,7 +64,11 @@ export async function handleEmail(
   // transaction, so the bounce goes to the sending server and never to a
   // forged return address (no backscatter, and we never send mail ourselves).
   const verdict = parseVerdict(email.headers ?? []);
-  const decision = decide(verdict, parsePolicy(env.INBOUND_AUTH_POLICY));
+  const decision = decide(
+    verdict,
+    parsePolicy(env.INBOUND_AUTH_POLICY),
+    singleFromDomain(email.headers ?? [], email.from?.address),
+  );
   // No addresses, subjects or bodies in logs: verdict results only.
   console.log(
     JSON.stringify({

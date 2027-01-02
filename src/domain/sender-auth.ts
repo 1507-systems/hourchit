@@ -20,6 +20,8 @@ export interface AuthVerdict {
   /** False when no trustworthy stamp was found. */
   present: boolean;
   dmarc: AuthResult | null;
+  /** The domain the dmarc clause says it judged (header.from), lowercased. */
+  dmarcFrom: string | null;
   spf: AuthResult | null;
   /** Aggregate over all DKIM signatures: 'pass' if any passed. */
   dkim: AuthResult | null;
@@ -31,7 +33,7 @@ export type AuthPolicy = 'reject' | 'flag';
 
 export const TRUSTED_AUTHSERV_ID = 'mx.cloudflare.net';
 
-export const NO_VERDICT: AuthVerdict = { present: false, dmarc: null, spf: null, dkim: null };
+export const NO_VERDICT: AuthVerdict = { present: false, dmarc: null, dmarcFrom: null, spf: null, dkim: null };
 
 interface HeaderLike {
   key: string;
@@ -61,6 +63,7 @@ export function parseVerdict(headers: readonly HeaderLike[]): AuthVerdict {
   if (idOf(ar[0].value) !== TRUSTED_AUTHSERV_ID) return NO_VERDICT;
   const clauses = stripComments(ar[0].value).split(';').slice(1);
   let dmarc: string | null = null;
+  let dmarcFrom: string | null = null;
   let spf: string | null = null;
   const dkim: string[] = [];
   for (const clause of clauses) {
@@ -68,12 +71,16 @@ export function parseVerdict(headers: readonly HeaderLike[]): AuthVerdict {
     if (!m) continue;
     const method = m[1].toLowerCase();
     const result = m[2].toLowerCase();
-    if (method === 'dmarc' && dmarc === null) dmarc = result;
+    if (method === 'dmarc' && dmarc === null) {
+      dmarc = result;
+      const hf = clause.match(/header\.from\s*=\s*"?([^\s";]+)/i);
+      dmarcFrom = hf ? hf[1].toLowerCase().replace(/\.$/, '') : null;
+    }
     else if (method === 'spf' && spf === null) spf = result;
     else if (method === 'dkim') dkim.push(result);
   }
   const dkimAgg = dkim.length === 0 ? null : dkim.includes('pass') ? 'pass' : dkim[0];
-  return { present: true, dmarc, spf, dkim: dkimAgg };
+  return { present: true, dmarc, dmarcFrom, spf, dkim: dkimAgg };
 }
 
 /** True only for a CLEAR failure. Anything doubtful is not a failure. */
@@ -84,16 +91,40 @@ export function clearlyFails(v: AuthVerdict): boolean {
   return noDmarcPolicy && v.spf === 'fail' && v.dkim === 'fail';
 }
 
-export function authenticated(v: AuthVerdict): boolean {
-  if (!v.present) return false;
-  // Only a DMARC pass proves the result is aligned with the From domain. A bare
-  // SPF or DKIM pass may be for an unrelated domain the sender controls.
-  return v.dmarc === 'pass';
+/**
+ * Domain of the From address, but only when the message has exactly one From
+ * header holding exactly one address; otherwise null. Several From headers or
+ * several addresses make DMARC evaluators disagree about which domain they
+ * judged (RFC 7489 6.6.1), so such a message can never be verified.
+ * `parsedFrom` is the address the message will be attributed to.
+ */
+export function singleFromDomain(
+  headers: readonly HeaderLike[],
+  parsedFrom: string | undefined,
+): string | null {
+  const froms = headers.filter((h) => h.key.toLowerCase() === 'from');
+  if (froms.length !== 1 || !parsedFrom) return null;
+  // Drop quoted strings and comments, then a single address has one '@'. A
+  // group or a list has more; any doubt counts as "several".
+  const bare = stripComments(froms[0].value.replace(/"(?:[^"\\]|\\.)*"/g, ''));
+  if (bare.split('@').length !== 2) return null;
+  const at = parsedFrom.lastIndexOf('@');
+  if (at < 0) return null;
+  const domain = parsedFrom.slice(at + 1).trim().toLowerCase().replace(/\.$/, '');
+  return domain || null;
 }
 
-export function decide(v: AuthVerdict, policy: AuthPolicy): AuthDecision {
+export function authenticated(v: AuthVerdict, fromDomain: string | null): boolean {
+  if (!v.present) return false;
+  // Only a DMARC pass proves the result is aligned with the From domain. A bare
+  // SPF or DKIM pass may be for an unrelated domain the sender controls. The
+  // pass must also be about the very domain of the address we attribute to.
+  return v.dmarc === 'pass' && fromDomain !== null && v.dmarcFrom === fromDomain;
+}
+
+export function decide(v: AuthVerdict, policy: AuthPolicy, fromDomain: string | null): AuthDecision {
   if (policy === 'reject' && clearlyFails(v)) return { action: 'reject' };
-  return { action: 'accept', status: authenticated(v) ? 'pass' : 'unverified' };
+  return { action: 'accept', status: authenticated(v, fromDomain) ? 'pass' : 'unverified' };
 }
 
 /**
