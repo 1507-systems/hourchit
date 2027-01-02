@@ -157,8 +157,14 @@ appears on a real inbound message before enabling the feature for a tenant.
   `reject` (opt-in; the default is `flag`), refused during the SMTP transaction with a short neutral reason, so
   the sending server, not a forged return address, receives the bounce. With
   `flag` (the default), stored as unverified.
-- No verdict, or an inconclusive result (softfail, neutral, temperror, ...):
-  stored, marked unverified, and not attributed to a known contact.
+- Marked as passing only when the verdict is DMARC `pass` (which requires
+  alignment with the From domain). A bare SPF or DKIM pass with no DMARC pass
+  is not enough, because it may be for a different domain the sender controls.
+- No verdict, or anything else (no DMARC pass, softfail, neutral, temperror,
+  ...): stored, marked unverified, and not attributed to a known contact.
+  Under the default policy this also applies to mail that arrives without a
+  trusted Cloudflare header, so once a tenant takes this release, such mail is
+  no longer attributed to a known contact, even with `INBOUND_MAILBOXES` unset.
 - Mail to a mailbox not in `INBOUND_MAILBOXES`, or to another domain: refused
   with the same reason (also used for the authentication reject), so the bounce does not reveal which mailboxes exist.
 

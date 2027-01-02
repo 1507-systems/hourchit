@@ -77,7 +77,7 @@ describe('decide', () => {
   });
   it('does not reject when only one of spf/dkim fails', () => {
     expect(decide(v(null, 'fail', null), 'reject')).toEqual({ action: 'accept', status: 'unverified' });
-    expect(decide(v(null, 'fail', 'pass'), 'reject')).toEqual({ action: 'accept', status: 'pass' });
+    expect(decide(v(null, 'fail', 'pass'), 'reject')).toEqual({ action: 'accept', status: 'unverified' });
   });
   it('treats softfail and neutral as inconclusive', () => {
     expect(decide(v(null, 'softfail', 'softfail'), 'reject')).toEqual({ action: 'accept', status: 'unverified' });
@@ -88,6 +88,18 @@ describe('decide', () => {
   });
   it('no verdict is accepted unverified', () => {
     expect(decide({ present: false, dmarc: null, spf: null, dkim: null }, 'reject')).toEqual({ action: 'accept', status: 'unverified' });
+  });
+});
+
+describe('alignment', () => {
+  const v = (dmarc: string | null, spf: string | null, dkim: string | null) => ({ present: true, dmarc, spf, dkim });
+  it('a bare SPF or DKIM pass without a DMARC pass is unverified', () => {
+    expect(decide(v(null, 'pass', 'pass'), 'flag')).toEqual({ action: 'accept', status: 'unverified' });
+    expect(decide(v('none', 'pass', 'pass'), 'reject')).toEqual({ action: 'accept', status: 'unverified' });
+    expect(decide(v(null, null, 'pass'), 'flag')).toEqual({ action: 'accept', status: 'unverified' });
+  });
+  it('a DMARC pass is pass', () => {
+    expect(decide(v('pass', null, null), 'flag')).toEqual({ action: 'accept', status: 'pass' });
   });
 });
 

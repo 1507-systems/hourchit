@@ -86,9 +86,9 @@ export function clearlyFails(v: AuthVerdict): boolean {
 
 export function authenticated(v: AuthVerdict): boolean {
   if (!v.present) return false;
-  if (v.dmarc === 'pass') return true;
-  const noDmarcPolicy = v.dmarc === null || v.dmarc === 'none';
-  return noDmarcPolicy && (v.spf === 'pass' || v.dkim === 'pass');
+  // Only a DMARC pass proves the result is aligned with the From domain. A bare
+  // SPF or DKIM pass may be for an unrelated domain the sender controls.
+  return v.dmarc === 'pass';
 }
 
 export function decide(v: AuthVerdict, policy: AuthPolicy): AuthDecision {
