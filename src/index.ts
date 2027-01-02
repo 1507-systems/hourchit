@@ -120,7 +120,7 @@ const app = new Hono<AppBindings>();
 // Response headers for every route. The pages carry inline scripts and
 // styles, so this is deliberately not a full script policy; it stops the
 // pages being framed, stops content-type guessing, and keeps the address of
-// a page (which can hold a calendar token) from leaving the site in a Referer.
+// a page from leaving the site in a Referer.
 app.use(
   '*',
   secureHeaders({
@@ -133,7 +133,7 @@ app.use(
     xContentTypeOptions: 'nosniff',
     referrerPolicy: 'same-origin',
     // The library also sets several cross-origin headers by default; the app
-    // needs none of them, and the PDF and calendar routes must stay readable.
+    // needs none of them, and the PDF routes must stay readable.
     crossOriginEmbedderPolicy: false,
     crossOriginOpenerPolicy: false,
     crossOriginResourcePolicy: false,
