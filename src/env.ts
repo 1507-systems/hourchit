@@ -63,4 +63,18 @@ export interface Env {
    * Service, so this is configuration and never user input.
    */
   LOGIN_MAIL_FROM?: string;
+  /**
+   * Comma-separated mailbox local parts this tenant accepts, e.g.
+   * `billing,hello`. Mail to any other mailbox on the tenant domain is
+   * rejected at SMTP time. ABSENT means every mailbox is accepted (the
+   * behaviour before this setting existed). Set but empty accepts none.
+   */
+  INBOUND_MAILBOXES?: string;
+  /**
+   * What to do with inbound mail whose sender authentication clearly failed
+   * (per Cloudflare's own verdict header only): `reject` (default) bounces it
+   * at SMTP time; `flag` stores it marked unverified. Mail with no verdict or
+   * an inconclusive one is always stored, marked unverified.
+   */
+  INBOUND_AUTH_POLICY?: string;
 }

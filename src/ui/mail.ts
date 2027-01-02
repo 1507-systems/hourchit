@@ -38,6 +38,7 @@ export interface MessageView {
   subject: string;
   body_text: string;
   body_is_derived: number;
+  auth_status?: string | null;
   received_at: string;
   attachment_count: number;
 }
@@ -119,6 +120,7 @@ export function renderThread(
   <div class="tag">${m.direction === 'outbound' ? 'Sent' : 'Received'} ·
     ${esc(m.from_addr)} · ${esc(m.received_at)}
     ${m.attachment_count > 0 ? `· ${m.attachment_count} attachment${m.attachment_count === 1 ? '' : 's'}` : ''}
+    ${m.auth_status === 'unverified' ? '<span class="derived">sender not verified</span>' : ''}
     ${m.body_is_derived ? '<span class="derived">text rebuilt from HTML</span>' : ''}
   </div>
   <pre>${esc(m.body_text || '(no text body)')}</pre>

@@ -10,6 +10,14 @@
 import type { Env } from './env';
 import { mailboxFor } from './domain/inbound';
 import { parseRaw, storeInbound } from './inbox';
+import { decide, parseMailboxes, parsePolicy, parseVerdict } from './domain/sender-auth';
+
+/**
+ * One neutral reason for every "not accepted" outcome about the recipient, so
+ * the bounce does not reveal which mailboxes exist or which domain this is.
+ */
+export const REJECT_RECIPIENT = 'Recipient not accepted';
+export const REJECT_AUTH = 'Message rejected: sender authentication failed';
 
 /**
  * Largest message stored. Anyone on the internet can send to this address, so
@@ -30,7 +38,15 @@ export async function handleEmail(
   // Not this tenant's domain. Reject rather than silently accept: a message we
   // do not store must not look delivered to the sender.
   if (mailbox === null) {
-    message.setReject(`No mailbox for ${message.to}`);
+    message.setReject(REJECT_RECIPIENT);
+    return;
+  }
+
+  // Mailbox allowlist from tenant config; absent means any mailbox.
+  const allowed = parseMailboxes(env.INBOUND_MAILBOXES);
+  if (allowed !== null && !allowed.includes(mailbox)) {
+    console.log(JSON.stringify({ evt: 'inbound', decision: 'reject', reason: 'mailbox' }));
+    message.setReject(REJECT_RECIPIENT);
     return;
   }
 
@@ -42,8 +58,29 @@ export async function handleEmail(
   const raw = await new Response(message.raw).arrayBuffer();
   const email = await parseRaw(raw);
 
+  // Sender authentication. The reject happens here, during the SMTP
+  // transaction, so the bounce goes to the sending server and never to a
+  // forged return address (no backscatter, and we never send mail ourselves).
+  const verdict = parseVerdict(email.headers ?? []);
+  const decision = decide(verdict, parsePolicy(env.INBOUND_AUTH_POLICY));
+  // No addresses, subjects or bodies in logs: verdict results only.
+  console.log(
+    JSON.stringify({
+      evt: 'inbound',
+      decision: decision.action === 'reject' ? 'reject' : decision.status,
+      reason: decision.action === 'reject' ? 'auth' : undefined,
+      verdict: verdict.present
+        ? { dmarc: verdict.dmarc, spf: verdict.spf, dkim: verdict.dkim }
+        : 'none',
+    }),
+  );
+  if (decision.action === 'reject') {
+    message.setReject(REJECT_AUTH);
+    return;
+  }
+
   // Stored BEFORE returning. Cloudflare treats a clean return as accepted, so
   // acknowledging first and writing later would lose mail the sender believes
   // was delivered.
-  await storeInbound(env, email, { transport: 'cf-email-routing', rawBytes: raw });
+  await storeInbound(env, email, { transport: 'cf-email-routing', rawBytes: raw, authStatus: decision.status });
 }

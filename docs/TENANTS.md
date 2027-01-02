@@ -129,3 +129,32 @@ that secret is set.
 No changes to this repository are required. If you find yourself editing core
 code to onboard a client, the profile is missing a setting, add it to
 `ProfileSettings` with a sensible default instead.
+
+## Inbound mail policy
+
+Three per-tenant settings (Worker vars in the tenant's own config, not the
+profile) control what happens to inbound mail. A core release changes a tenant
+only when that tenant's pin is bumped.
+
+| Setting | Values | Default |
+|---|---|---|
+| `TENANT_MAIL_DOMAIN` | the tenant's own mail domain | none (all mail rejected) |
+| `INBOUND_MAILBOXES` | comma-separated local parts, e.g. `billing,hello` | absent = any mailbox on the domain; set but empty = none |
+| `INBOUND_AUTH_POLICY` | `reject` or `flag` | `reject` |
+
+Sender authentication is judged only from the `Authentication-Results` header
+that Cloudflare Email Routing adds (server id `mx.cloudflare.net`); it must be
+the topmost such header and the only one naming that server id, otherwise the
+message is treated as having no verdict.
+
+- DMARC `fail`, or (no DMARC policy and SPF `fail` and DKIM `fail`): with
+  `reject`, refused during the SMTP transaction with a short neutral reason, so
+  the sending server, not a forged return address, receives the bounce. With
+  `flag`, stored as unverified.
+- No verdict, or an inconclusive result (softfail, neutral, temperror, ...):
+  stored, marked unverified, and not attributed to a known contact.
+- Mail to a mailbox not in `INBOUND_MAILBOXES`, or to another domain: refused
+  with the same reason, so the bounce does not reveal which mailboxes exist.
+
+Logs carry only the decision and the verdict results, never addresses,
+subjects or bodies.
