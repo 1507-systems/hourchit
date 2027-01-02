@@ -35,7 +35,9 @@ export async function parseRaw(raw: ArrayBuffer | Uint8Array | string): Promise<
 export async function storeInbound(
   env: Env,
   email: Email,
-  opts: { transport: string; rawBytes?: ArrayBuffer } = { transport: 'cf-email-routing' },
+  opts: { transport: string; rawBytes?: ArrayBuffer; authStatus?: 'pass' | 'unverified' } = {
+    transport: 'cf-email-routing',
+  },
 ): Promise<StoredMessage> {
   const db = env.DB;
   const messageId = email.messageId ? email.messageId.trim() : null;
@@ -56,7 +58,13 @@ export async function storeInbound(
   const contacts = await db
     .prepare('SELECT id, customer_id, email FROM contacts')
     .all<{ id: number; customer_id: number; email: string }>();
-  const { contactId, customerId } = resolveSender(fromAddr, contacts.results ?? []);
+  // A sender whose identity was not authenticated is NOT attributed to a
+  // contact: attribution is what lets a message read as "the client said so".
+  // authStatus undefined (callers that predate it) keeps the old behaviour.
+  const { contactId, customerId } =
+    opts.authStatus === 'unverified'
+      ? { contactId: null, customerId: null }
+      : resolveSender(fromAddr, contacts.results ?? []);
 
   const subject = email.subject ?? '';
   const key = subjectKey(subject);
@@ -130,8 +138,8 @@ export async function storeInbound(
       `INSERT INTO messages
         (thread_id, direction, message_id, in_reply_to, references_raw,
          from_addr, to_addrs, cc_addrs, subject, body_text, body_html,
-         body_is_derived, contact_id, raw_r2_key, transport)
-       VALUES (?, 'inbound', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         body_is_derived, contact_id, raw_r2_key, transport, auth_status)
+       VALUES (?, 'inbound', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        RETURNING id`,
     )
     .bind(
@@ -152,6 +160,7 @@ export async function storeInbound(
       contactId,
       rawKey,
       opts.transport,
+      opts.authStatus ?? null,
     )
     .first<{ id: number }>();
 
@@ -308,7 +317,7 @@ export async function listThreads(env: Env, limit = 50) {
 export async function threadMessages(env: Env, threadId: number) {
   const { results } = await env.DB.prepare(
     `SELECT m.id, m.direction, m.message_id, m.from_addr, m.to_addrs, m.subject,
-            m.body_text, m.body_is_derived, m.received_at, m.references_raw,
+            m.body_text, m.body_is_derived, m.auth_status, m.received_at, m.references_raw,
             (SELECT COUNT(*) FROM attachments a WHERE a.message_id = m.id) AS attachment_count
        FROM messages m WHERE m.thread_id = ? ORDER BY m.id`,
   )
@@ -322,6 +331,7 @@ export async function threadMessages(env: Env, threadId: number) {
       subject: string;
       body_text: string;
       body_is_derived: number;
+      auth_status: string | null;
       received_at: string;
       references_raw: string;
       attachment_count: number;

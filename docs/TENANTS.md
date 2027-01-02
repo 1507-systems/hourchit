@@ -129,3 +129,52 @@ that secret is set.
 No changes to this repository are required. If you find yourself editing core
 code to onboard a client, the profile is missing a setting, add it to
 `ProfileSettings` with a sensible default instead.
+
+## Inbound mail policy
+
+Three per-tenant settings (Worker vars in the tenant's own config, not the
+profile) control what happens to inbound mail. A core release changes a tenant
+only when that tenant's pin is bumped.
+
+| Setting | Values | Default |
+|---|---|---|
+| `TENANT_MAIL_DOMAIN` | the tenant's own mail domain | none (all mail rejected) |
+| `INBOUND_MAILBOXES` | comma-separated local parts, e.g. `billing,hello` | absent = any mailbox on the domain; set but empty = none |
+| `INBOUND_AUTH_POLICY` | `reject` or `flag` | `flag` |
+
+Sender authentication is judged only from the `Authentication-Results` header
+that Cloudflare Email Routing adds (server id `mx.cloudflare.net`); it must be
+the topmost such header; any further headers below it are ignored, since
+anything under the receiver's own header was written by the sender.
+
+This relies on Cloudflare adding that header to what the Worker receives. If a
+delivery arrives without it, a sender-written topmost header naming
+`mx.cloudflare.net` would be believed: a forged `dmarc=pass` would mark the
+message as passing and allow it to be matched to a contact. There is no
+separate enable switch: taking this release (bumping the tenant's core pin) is
+what turns the verdict and the attribution change on, even with
+`INBOUND_AUTH_POLICY` unset. Do not move any tenant pin to this release until
+the header has been confirmed on real inbound mail (if Cloudflare does not
+supply it, every legitimate message would be stored unattributed and labelled
+unverified, and only mail with a forged top header would be attributed).
+
+- DMARC `fail`, or (no DMARC policy and SPF `fail` and DKIM `fail`): with
+  `reject` (opt-in; the default is `flag`), refused during the SMTP transaction with a short neutral reason, so
+  the sending server, not a forged return address, receives the bounce. With
+  `flag` (the default), stored as unverified.
+- Marked as passing only when the verdict is DMARC `pass` (which requires
+  alignment with the From domain), its `header.from` domain equals the domain
+  of the From address the message is attributed to, and the message has exactly
+  one From header holding exactly one address (several From headers or
+  addresses make DMARC evaluators disagree about which domain was judged). A bare SPF or DKIM pass with no DMARC pass
+  is not enough, because it may be for a different domain the sender controls.
+- No verdict, or anything else (no DMARC pass, softfail, neutral, temperror,
+  ...): stored, marked unverified, and not attributed to a known contact.
+  Under the default policy this also applies to mail that arrives without a
+  trusted Cloudflare header, so once a tenant takes this release, such mail is
+  no longer attributed to a known contact, even with `INBOUND_MAILBOXES` unset.
+- Mail to a mailbox not in `INBOUND_MAILBOXES`, or to another domain: refused
+  with the same reason (also used for the authentication reject), so the authentication reject and the mailbox reject cannot be told apart. (An oversize reject still differs, so this does not fully hide which mailboxes exist.)
+
+Logs carry only the decision and the verdict results, never addresses,
+subjects or bodies.
