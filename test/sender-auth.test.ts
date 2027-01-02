@@ -43,12 +43,13 @@ describe('parseVerdict', () => {
   it('ignores a header from another server id', () => {
     expect(parseVerdict([h('mail.evil.test; dmarc=pass')]).present).toBe(false);
   });
-  it('ignores a forged Cloudflare header that sits below the real one', () => {
+  it('judges only the topmost Cloudflare header; a forged pass below a real fail is ignored', () => {
     const v = parseVerdict([
       h('mx.cloudflare.net; dmarc=fail'),
       h('mx.cloudflare.net; dmarc=pass'),
     ]);
-    expect(v.present).toBe(false);
+    expect(v.present).toBe(true);
+    expect(v.dmarc).toBe('fail');
   });
   it('ignores a forged header placed above a non-Cloudflare top header', () => {
     expect(parseVerdict([h('other.test; none'), h('mx.cloudflare.net; dmarc=pass')]).present).toBe(false);
@@ -139,12 +140,12 @@ describe('handleEmail sender authentication', () => {
     expect(rows[0].auth_status).toBe('unverified');
   });
 
-  it('spoofed verdict: a sender-written pass placed after the real fail does not rescue the mail', async () => {
+  it('spoofed verdict: a sender-written pass placed after the real fail does not rescue the mail (still rejected)', async () => {
     const m = mail({ headers: [`${CF} dmarc=fail`, 'Received: from x', `${CF} dmarc=pass`] });
     const { rows } = await run(m);
-    // Two headers claim the trusted id: ambiguous, so no verdict, so flagged, not trusted.
-    expect(m.out.rejected).toBe('');
-    expect(rows[0].auth_status).toBe('unverified');
+    // Only the topmost header counts, so the real fail still rejects.
+    expect(m.out.rejected).toBe(REJECT_AUTH);
+    expect(rows).toHaveLength(0);
   });
 
   it('spoofed verdict: a sender-written pass under a foreign top header is not trusted', async () => {

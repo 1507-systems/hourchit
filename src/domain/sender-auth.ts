@@ -55,11 +55,10 @@ export function parseVerdict(headers: readonly HeaderLike[]): AuthVerdict {
   if (ar.length === 0) return NO_VERDICT;
 
   const idOf = (v: string) => stripComments(v).split(';')[0].trim().toLowerCase();
-  // Topmost only: a header further down was written before our receiver.
+  // Topmost only: the receiver adds its own header on top; anything below it
+  // was written by the sender or an earlier hop and is ignored, even if it
+  // names the same server id.
   if (idOf(ar[0].value) !== TRUSTED_AUTHSERV_ID) return NO_VERDICT;
-  // A second header claiming the same id means someone else wrote one.
-  if (ar.filter((h) => idOf(h.value) === TRUSTED_AUTHSERV_ID).length !== 1) return NO_VERDICT;
-
   const clauses = stripComments(ar[0].value).split(';').slice(1);
   let dmarc: string | null = null;
   let spf: string | null = null;

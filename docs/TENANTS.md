@@ -144,8 +144,14 @@ only when that tenant's pin is bumped.
 
 Sender authentication is judged only from the `Authentication-Results` header
 that Cloudflare Email Routing adds (server id `mx.cloudflare.net`); it must be
-the topmost such header and the only one naming that server id, otherwise the
-message is treated as having no verdict.
+the topmost such header; any further headers below it are ignored, since
+anything under the receiver's own header was written by the sender.
+
+This relies on Cloudflare adding that header to what the Worker receives. If a
+delivery arrives without it, a sender-written topmost header naming
+`mx.cloudflare.net` would be believed: a forged `dmarc=pass` would mark the
+message as passing and allow it to be matched to a contact. Confirm the header
+appears on a real inbound message before enabling the feature for a tenant.
 
 - DMARC `fail`, or (no DMARC policy and SPF `fail` and DKIM `fail`): with
   `reject`, refused during the SMTP transaction with a short neutral reason, so
