@@ -10,8 +10,8 @@
  * a "flagged" label while a wrongly trusted one costs a spoof:
  *  - the TOPMOST Authentication-Results header must be the Cloudflare one (a
  *    receiving server prepends its own, so a forged copy sits below it);
- *  - if more than one header names the Cloudflare server id, the message is
- *    ambiguous and yields no verdict.
+ *  - headers below the topmost one are ignored entirely, even if they name the
+ *    same server id.
  */
 
 export type AuthResult = string; // pass | fail | softfail | neutral | none | temperror | permerror | ...
@@ -96,9 +96,13 @@ export function decide(v: AuthVerdict, policy: AuthPolicy): AuthDecision {
   return { action: 'accept', status: authenticated(v) ? 'pass' : 'unverified' };
 }
 
-/** Unknown or missing values mean the default, which is reject. */
+/**
+ * Unknown or missing values mean the default, which is flag (store, marked
+ * unverified). Rejecting is opt-in per tenant, because the missing-header case
+ * is not yet proven on real mail.
+ */
 export function parsePolicy(value: string | undefined): AuthPolicy {
-  return value?.trim().toLowerCase() === 'flag' ? 'flag' : 'reject';
+  return value?.trim().toLowerCase() === 'reject' ? 'reject' : 'flag';
 }
 
 /**

@@ -16,8 +16,10 @@ import { decide, parseMailboxes, parsePolicy, parseVerdict } from './domain/send
  * One neutral reason for every "not accepted" outcome about the recipient, so
  * the bounce does not reveal which mailboxes exist or which domain this is.
  */
-export const REJECT_RECIPIENT = 'Recipient not accepted';
-export const REJECT_AUTH = 'Message rejected: sender authentication failed';
+export const REJECT_RECIPIENT = 'Message not accepted';
+// Deliberately identical to REJECT_RECIPIENT: a different text would let a prober
+// tell an existing mailbox from a missing one.
+export const REJECT_AUTH = REJECT_RECIPIENT;
 
 /**
  * Largest message stored. Anyone on the internet can send to this address, so

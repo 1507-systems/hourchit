@@ -72,8 +72,8 @@ export interface Env {
   INBOUND_MAILBOXES?: string;
   /**
    * What to do with inbound mail whose sender authentication clearly failed
-   * (per Cloudflare's own verdict header only): `reject` (default) bounces it
-   * at SMTP time; `flag` stores it marked unverified. Mail with no verdict or
+   * (per Cloudflare's own verdict header only): `flag` (default) stores it
+   * marked unverified; `reject` bounces it at SMTP time (opt-in per tenant). Mail with no verdict or
    * an inconclusive one is always stored, marked unverified.
    */
   INBOUND_AUTH_POLICY?: string;

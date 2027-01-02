@@ -92,10 +92,12 @@ describe('decide', () => {
 });
 
 describe('config parsing', () => {
-  it('policy defaults to reject', () => {
-    expect(parsePolicy(undefined)).toBe('reject');
-    expect(parsePolicy('nonsense')).toBe('reject');
+  it('policy defaults to flag; only an explicit reject rejects', () => {
+    expect(parsePolicy(undefined)).toBe('flag');
+    expect(parsePolicy('nonsense')).toBe('flag');
+    expect(parsePolicy('')).toBe('flag');
     expect(parsePolicy(' FLAG ')).toBe('flag');
+    expect(parsePolicy(' Reject ')).toBe('reject');
   });
   it('mailboxes: absent means any, empty means none', () => {
     expect(parseMailboxes(undefined)).toBeNull();
@@ -107,14 +109,14 @@ describe('config parsing', () => {
 describe('handleEmail sender authentication', () => {
   it('rejects DMARC fail at SMTP time with a neutral reason and stores nothing', async () => {
     const m = mail({ headers: [`${CF} dmarc=fail header.from=client.test`] });
-    const { rows } = await run(m);
+    const { rows } = await run(m, { INBOUND_AUTH_POLICY: 'reject' });
     expect(m.out.rejected).toBe(REJECT_AUTH);
     expect(rows).toEqual([]);
   });
 
   it('rejects spf+dkim fail with no dmarc', async () => {
     const m = mail({ headers: [`${CF} spf=fail; dkim=fail`] });
-    const { rows } = await run(m);
+    const { rows } = await run(m, { INBOUND_AUTH_POLICY: 'reject' });
     expect(m.out.rejected).toBe(REJECT_AUTH);
     expect(rows).toEqual([]);
   });
@@ -142,7 +144,7 @@ describe('handleEmail sender authentication', () => {
 
   it('spoofed verdict: a sender-written pass placed after the real fail does not rescue the mail (still rejected)', async () => {
     const m = mail({ headers: [`${CF} dmarc=fail`, 'Received: from x', `${CF} dmarc=pass`] });
-    const { rows } = await run(m);
+    const { rows } = await run(m, { INBOUND_AUTH_POLICY: 'reject' });
     // Only the topmost header counts, so the real fail still rejects.
     expect(m.out.rejected).toBe(REJECT_AUTH);
     expect(rows).toHaveLength(0);
@@ -158,6 +160,17 @@ describe('handleEmail sender authentication', () => {
     const m = mail({ headers: ['Authentication-Results: other.test; dmarc=fail', `${CF} dmarc=pass`] });
     const { rows } = await run(m);
     expect(rows[0].auth_status).toBe('unverified');
+  });
+
+  it('default policy (unset) stores a clear failure as unverified, not rejected', async () => {
+    const m = mail({ headers: [`${CF} dmarc=fail`] });
+    const { rows } = await run(m);
+    expect(m.out.rejected).toBe('');
+    expect(rows).toEqual([{ auth_status: 'unverified', contact_id: null }]);
+  });
+
+  it('auth reject text equals the recipient reject text (no mailbox probing)', () => {
+    expect(REJECT_AUTH).toBe(REJECT_RECIPIENT);
   });
 
   it('flag policy stores a clear failure as unverified instead of rejecting', async () => {

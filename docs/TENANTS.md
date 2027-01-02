@@ -140,7 +140,7 @@ only when that tenant's pin is bumped.
 |---|---|---|
 | `TENANT_MAIL_DOMAIN` | the tenant's own mail domain | none (all mail rejected) |
 | `INBOUND_MAILBOXES` | comma-separated local parts, e.g. `billing,hello` | absent = any mailbox on the domain; set but empty = none |
-| `INBOUND_AUTH_POLICY` | `reject` or `flag` | `reject` |
+| `INBOUND_AUTH_POLICY` | `reject` or `flag` | `flag` |
 
 Sender authentication is judged only from the `Authentication-Results` header
 that Cloudflare Email Routing adds (server id `mx.cloudflare.net`); it must be
@@ -154,13 +154,13 @@ message as passing and allow it to be matched to a contact. Confirm the header
 appears on a real inbound message before enabling the feature for a tenant.
 
 - DMARC `fail`, or (no DMARC policy and SPF `fail` and DKIM `fail`): with
-  `reject`, refused during the SMTP transaction with a short neutral reason, so
+  `reject` (opt-in; the default is `flag`), refused during the SMTP transaction with a short neutral reason, so
   the sending server, not a forged return address, receives the bounce. With
-  `flag`, stored as unverified.
+  `flag` (the default), stored as unverified.
 - No verdict, or an inconclusive result (softfail, neutral, temperror, ...):
   stored, marked unverified, and not attributed to a known contact.
 - Mail to a mailbox not in `INBOUND_MAILBOXES`, or to another domain: refused
-  with the same reason, so the bounce does not reveal which mailboxes exist.
+  with the same reason (also used for the authentication reject), so the bounce does not reveal which mailboxes exist.
 
 Logs carry only the decision and the verdict results, never addresses,
 subjects or bodies.
